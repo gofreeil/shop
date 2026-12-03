@@ -25,15 +25,12 @@ function setSharedCookie(res, jwt) {
 }
 
 function clearSharedCookie(res) {
+	const attrs = 'Path=/; Domain=.gofreeil.com; HttpOnly; Secure; SameSite=Lax';
 	res.setHeader('Set-Cookie', [
-		'gofreeil-auth=',
-		'Path=/',
-		'Domain=.gofreeil.com',
-		'HttpOnly',
-		'Secure',
-		'SameSite=Lax',
-		'Max-Age=0'
-	].join('; '));
+		`gofreeil-auth=; ${attrs}; Max-Age=0`,
+		// התנתקות מפורשת — רק היא מנתקת את שאר אתרי הרשת
+		`gofreeil-signout=${Date.now()}; ${attrs}; Max-Age=${60 * 60 * 24 * 365}`
+	]);
 }
 
 function parseBody(req) {
