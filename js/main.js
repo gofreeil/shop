@@ -1893,3 +1893,69 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
+
+// קיצורי דרך מכפתור החשבון בנייד: לוחצים, ובלי להרים מורידים את האצבע - נפתח תפריט.
+// הרמה מעל שורה בוחרת אותה (רק אם האצבע המשיכה אחרי הפתיחה). הקשה רגילה לא משתנה.
+(() => {
+  const style = document.createElement('style');
+  style.textContent = `@media (pointer:coarse){#accountBtn,#accountBtn *{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}}
+.pqm{position:fixed;z-index:10000;width:min(236px,calc(100vw - 16px));overflow-y:auto;padding:5px;direction:rtl;text-align:right;background:#fff8f1;border:1px solid rgba(236,72,153,.35);border-radius:14px;box-shadow:0 12px 30px rgba(15,23,42,.35)}
+.pqm a{display:flex;gap:8px;padding:7px 9px;font-size:13px;font-weight:700;color:#1e293b;text-decoration:none;border-radius:9px}
+.pqm a.hot,.pqm a:active{background:rgba(236,72,153,.18)}`;
+  document.head.appendChild(style);
+
+  let menu = null, from = null, pulled = false, armed = false, openedAt = 0;
+  const close = () => { menu?.remove(); menu = null; };
+  const rowAt = t => document.elementFromPoint(t.clientX, t.clientY)?.closest('.pqm a') || null;
+  const items = () => [
+    ['account.html#orders', '📦', 'ההזמנות שלי'],
+    ['account.html#favorites', '❤️', 'המועדפים שלי'],
+    ['account.html', '👤', 'החשבון שלי'],
+    ['sell.html', '🏪', 'הוספת חנות'],
+    ...(currentUser?.superAdmin ? [['admin.html#stores', '🛡️', 'ניהול החנות']] : []),
+  ];
+
+  const open = btn => {
+    close();
+    const r = btn.getBoundingClientRect();
+    const width = Math.min(236, innerWidth - 16);
+    menu = document.createElement('div');
+    menu.className = 'pqm';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('data-no-edit', '');
+    menu.innerHTML = items().map(([href, icon, label]) => `<a role="menuitem" href="${href}"><span aria-hidden="true">${icon}</span>${label}</a>`).join('');
+    menu.style.top = `${r.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - width / 2, innerWidth - width - 8))}px`;
+    menu.style.maxHeight = `${innerHeight - r.bottom - 14}px`;
+    menu.addEventListener('click', e => { if (e.target.closest('a')) setTimeout(close, 0); });
+    document.body.appendChild(menu);
+    navigator.vibrate?.(12);
+  };
+
+  const passive = { capture: true, passive: true };
+  document.addEventListener('touchstart', e => {
+    if (menu && !menu.contains(e.target)) close();
+    from = null; pulled = false; armed = false;
+    if (!currentUser || e.touches.length !== 1) return;
+    const btn = e.target.closest?.('#accountBtn');
+    if (btn) from = { x: e.touches[0].clientX, y: e.touches[0].clientY, btn };
+  }, passive);
+  document.addEventListener('touchmove', e => {
+    if (!from) return;
+    const t = e.touches[0], dy = t.clientY - from.y;
+    if (!pulled && dy > 22 && dy > Math.abs(t.clientX - from.x)) { pulled = true; openedAt = t.clientY; open(from.btn); }
+    if (!pulled) return;
+    armed ||= t.clientY - openedAt > 24;
+    const row = armed ? rowAt(t) : null;
+    menu?.querySelectorAll('a').forEach(a => a.classList.toggle('hot', a === row));
+  }, passive);
+  document.addEventListener('touchend', e => {
+    const was = pulled;
+    from = null; pulled = false;
+    if (!was) return;
+    e.preventDefault();
+    if (armed) rowAt(e.changedTouches[0])?.click();
+  }, { capture: true, passive: false });
+  document.addEventListener('touchcancel', () => { from = null; pulled = false; }, passive);
+  document.addEventListener('contextmenu', e => { if (from) e.preventDefault(); }, true);
+})();
