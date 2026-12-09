@@ -356,7 +356,7 @@ function bindImage(inputId, clearId, set) {
     const file = e.target.files?.[0];
     if (!file) return;
     try { set(await readImage(file)); touch(); toast('התמונה נוספה'); }
-    catch { toast('לא הצלחנו לקרוא את התמונה', 'fa-triangle-exclamation'); }
+    catch { toast('לא הצלחנו לקרוא את התמונה - אפשר לבחור JPG או PNG', 'fa-triangle-exclamation', 4500); }
     e.target.value = '';
   });
   document.getElementById(clearId).addEventListener('click', () => { set(''); touch(); });
@@ -494,7 +494,8 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
       : 'העיצוב נשמר בחשבון. ברגע שהחנות תאושר, כל מי שייכנס לדף שלכם יראה אותו.';
     toast('העיצוב פורסם');
   } else {
-    saveNote.textContent = 'העיצוב שמור בדפדפן הזה ואתם רואים אותו בדף החנות שלכם, אבל השמירה בחשבון נכשלה - ולכן הלקוחות עדיין רואים את הדף הקודם. בדקו שאתם מחוברים ונסו שוב.';
+    saveNote.textContent = 'העיצוב שמור בדפדפן הזה ואתם רואים אותו בדף החנות שלכם, אבל השמירה בחשבון נכשלה - ולכן הלקוחות עדיין רואים את הדף הקודם. ' + (res.message || 'בדקו שאתם מחוברים ונסו שוב.');
+    saveNote.scrollIntoView({ block: 'center', behavior: 'smooth' });
     toast('נשמר בדפדפן. השמירה בחשבון נכשלה', 'fa-triangle-exclamation');
   }
   onbRenderBar('#onbBar', { here: 'design' });

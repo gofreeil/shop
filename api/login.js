@@ -1,4 +1,9 @@
-const { STRAPI_URL, setSharedCookie, clearSharedCookie, parseBody, isSuperAdminUser, friendlyName, avatarUrl } = require('./_shared');
+const { STRAPI_URL, setSharedCookie, clearSharedCookie, parseBody, isSuperAdminUser, friendlyName, avatarUrl, strapiErrorBrief } = require('./_shared');
+
+// כשל כניסה/שחזור נרשם ביומן (בלי אימייל וסיסמה): כך אפשר לדעת אם הבעיה בסיסמה או בשרת
+function authLog(what, reason, r) {
+	console.warn('[auth-log]', what, JSON.stringify({ reason, error: r?.networkError ? { network: r.networkError } : strapiErrorBrief(r) }));
+}
 
 // ---- שחזור גישה לחשבון ----
 // ה-Strapi שולח את המייל; מוסרים לו את כתובת דף האיפוס של החנות כדי שהקישור במייל יחזיר לכאן.
@@ -19,11 +24,12 @@ async function forgotPassword(req, res, body) {
 	try {
 		let r = await strapiPost('/api/auth/forgot-password', { email, resetUrl: `https://${host}/reset-password` });
 		if (r.status === 400) r = await strapiPost('/api/auth/forgot-password', { email });
-		if (r.status === 429) return res.status(429).json({ error: 'rate' });
-		if (!r.ok) return res.status(503).json({ error: 'server' });
+		if (r.status === 429) { authLog('forgot', 'rate', { status: 429 }); return res.status(429).json({ error: 'rate' }); }
+		if (!r.ok) { authLog('forgot', 'server', { status: r.status }); return res.status(503).json({ error: 'server' }); }
 		// תשובה זהה גם כשהאימייל לא רשום - לא מגלים מי רשום
 		return res.status(200).json({ ok: true });
-	} catch {
+	} catch (e) {
+		authLog('forgot', 'network', { networkError: String(e?.name || e?.message || e).slice(0, 80) });
 		return res.status(503).json({ error: 'server' });
 	}
 }
@@ -33,17 +39,29 @@ async function resetPassword(res, body) {
 	const password = String(body.password || '');
 	if (!code) return res.status(400).json({ error: 'expired' });
 	if (password.length < 6) return res.status(400).json({ error: 'short' });
+	// Strapi (bcrypt) דוחה סיסמה מעל 72 בתים (בעברית כל אות היא 2 בתים) - וכך זה היה נראה כ"הקישור פג"
+	if (Buffer.byteLength(password, 'utf8') > 72) return res.status(400).json({ error: 'long' });
 	try {
 		const r = await strapiPost('/api/auth/reset-password', { code, password, passwordConfirmation: password });
-		if (r.status === 429) return res.status(429).json({ error: 'rate' });
-		if (r.status >= 500) return res.status(503).json({ error: 'server' });
-		if (!r.ok) return res.status(400).json({ error: 'expired' });
+		if (r.status === 429) { authLog('reset', 'rate', { status: 429 }); return res.status(429).json({ error: 'rate' }); }
+		if (r.status >= 500) { authLog('reset', 'server', { status: r.status }); return res.status(503).json({ error: 'server' }); }
+		if (!r.ok) {
+			let json = null;
+			try { json = await r.json(); } catch { /* גוף ריק */ }
+			const msg = String(json?.error?.message || '').toLowerCase();
+			const onPassword = (json?.error?.details?.errors || []).some(x => (x.path || []).join('.').includes('password')) || /password/.test(msg);
+			// שגיאת סיסמה (קצרה/ארוכה) היא לא "הקישור פג" - אחרת מי שבחר סיסמה פסולה מתבקש לבקש קישור חדש
+			if (onPassword) { authLog('reset', 'bad_password', { status: r.status, json }); return res.status(400).json({ error: /at most|72/.test(msg) ? 'long' : 'short' }); }
+			authLog('reset', 'expired', { status: r.status, json });
+			return res.status(400).json({ error: 'expired' });
+		}
 		const data = await r.json();
-		if (!data?.jwt) return res.status(503).json({ error: 'server' });
+		if (!data?.jwt) { authLog('reset', 'no-jwt', { status: r.status }); return res.status(503).json({ error: 'server' }); }
 		// הסיסמה נקבעה = המשתמש הוכיח בעלות על המייל: נכנס מיד, בכל אתרי הרשת
 		setSharedCookie(res, data.jwt);
 		return res.status(200).json({ user: { name: friendlyName(data.user), email: data.user.email, avatar: avatarUrl(data.user), superAdmin: isSuperAdminUser(data.user) } });
-	} catch {
+	} catch (e) {
+		authLog('reset', 'network', { networkError: String(e?.name || e?.message || e).slice(0, 80) });
 		return res.status(503).json({ error: 'server' });
 	}
 }
@@ -69,13 +87,27 @@ module.exports = async (req, res) => {
 		const r = await fetch(STRAPI_URL + '/api/auth/local', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ identifier: email, password })
+			body: JSON.stringify({ identifier: email, password }),
+			signal: AbortSignal.timeout(15_000)
 		});
-		if (!r.ok) return res.status(401).json({ error: 'bad_credentials' });
+		if (!r.ok) {
+			let json = null;
+			try { json = await r.json(); } catch { /* גוף ריק */ }
+			const msg = String(json?.error?.message || '').toLowerCase();
+			// פעם כל כשל הפך ל"אימייל או סיסמה שגויים" - גם נפילת שרת. מי שהסיסמה שלו נכונה
+			// קיבל הודעה שגויה ואיפס סיסמה בלי צורך. עכשיו כל סיבה בנפרד.
+			if (r.status === 429) { authLog('login', 'rate', { status: r.status, json }); return res.status(429).json({ error: 'rate' }); }
+			if (r.status >= 500) { authLog('login', 'server', { status: r.status, json }); return res.status(503).json({ error: 'server' }); }
+			if (/blocked/.test(msg)) { authLog('login', 'blocked', { status: r.status, json }); return res.status(403).json({ error: 'blocked' }); }
+			if (/not confirmed|confirm/.test(msg)) { authLog('login', 'unconfirmed', { status: r.status, json }); return res.status(403).json({ error: 'unconfirmed' }); }
+			authLog('login', 'bad_credentials', { status: r.status, json });
+			return res.status(401).json({ error: 'bad_credentials' });
+		}
 		const data = await r.json();
 		setSharedCookie(res, data.jwt);
 		return res.status(200).json({ user: { name: friendlyName(data.user), email: data.user.email, avatar: avatarUrl(data.user), superAdmin: isSuperAdminUser(data.user) } });
-	} catch {
-		return res.status(500).json({ error: 'server' });
+	} catch (e) {
+		authLog('login', 'network', { networkError: String(e?.name || e?.message || e).slice(0, 80) });
+		return res.status(503).json({ error: 'server' });
 	}
 };

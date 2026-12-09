@@ -50,20 +50,20 @@
 <section class="container" style="padding-bottom:80px">
   <div class="cart-layout">
     <div>
-      <form class="form-grid" id="checkoutForm" onsubmit="handleCheckout(event)" style="background:var(--bg-card);padding:32px;border-radius:20px;border:1px solid var(--border)">
+      <form class="form-grid" id="checkoutForm" onsubmit="handleCheckout(event)" novalidate style="background:var(--bg-card);padding:32px;border-radius:20px;border:1px solid var(--border)">
         <h2 style="font-size:20px;margin-bottom:8px">פרטי משלוח</h2>
         <div class="form-row">
-          <div class="form-field"><label>שם פרטי</label><input type="text" name="first_name" required></div>
-          <div class="form-field"><label>שם משפחה</label><input type="text" name="last_name" required></div>
+          <div class="form-field"><label>שם פרטי</label><input type="text" name="first_name" required maxlength="55" autocomplete="given-name"></div>
+          <div class="form-field"><label>שם משפחה</label><input type="text" name="last_name" required maxlength="55" autocomplete="family-name"></div>
         </div>
         <div class="form-row">
-          <div class="form-field"><label>אימייל</label><input type="email" name="email" required></div>
-          <div class="form-field"><label>טלפון</label><input type="tel" name="phone" required></div>
+          <div class="form-field"><label>אימייל</label><input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email"></div>
+          <div class="form-field"><label>טלפון</label><input type="tel" name="phone" required maxlength="40" autocomplete="tel" inputmode="tel"></div>
         </div>
-        <div class="form-field"><label>כתובת</label><input type="text" name="address" placeholder="רחוב ומספר בית" required></div>
+        <div class="form-field"><label>כתובת</label><input type="text" name="address" placeholder="רחוב ומספר בית" required maxlength="200" autocomplete="street-address"></div>
         <div class="form-row">
-          <div class="form-field"><label>עיר</label><input type="text" name="city" required></div>
-          <div class="form-field"><label>מיקוד</label><input type="text" name="zip"></div>
+          <div class="form-field"><label>עיר</label><input type="text" name="city" required maxlength="80" autocomplete="address-level2"></div>
+          <div class="form-field"><label>מיקוד</label><input type="text" name="zip" maxlength="20" inputmode="numeric" autocomplete="postal-code"></div>
         </div>
         <div class="form-field"><label>הערות למשלוח (אופציונלי)</label><textarea name="note" rows="2" maxlength="1000" placeholder="קומה, כניסה, שעות נוחות..."></textarea></div>
 
@@ -75,7 +75,7 @@
           <label class="filter-option pay-option"><input type="radio" name="pay" value="cash"> <i class="fas fa-money-bill-wave"></i> מזומן</label>
         </div>
 
-        <div id="checkoutError" style="display:none;padding:12px 14px;border-radius:10px;background:rgba(239,68,68,0.1);color:#b91c1c;font-size:14px"></div>
+        <div id="checkoutError" class="form-feedback" role="alert" style="display:none"></div>
         <button type="submit" class="btn btn-primary btn-lg btn-block" id="checkoutBtn" style="margin-top:16px">
           <i class="fas fa-paper-plane"></i> שליחת ההזמנה
         </button>
@@ -129,11 +129,20 @@ async function handleCheckout(e) {
   const form = e.target;
   const err = document.getElementById('checkoutError');
   err.style.display = 'none';
+  // מוצרי מוכרים נטענים מהשרת. לחיצה לפני שהגיעו לא מכריזה "העגלה ריקה" ולא שולחת הזמנה חלקית
+  // (שאחריה העגלה מתרוקנת): מחכים לסיום הטעינה, עד 8 שניות.
+  let loaded = true;
+  if (!cart.every(i => products.some(x => x.id === i.id))) {
+    loaded = await Promise.race([sellerProductsReady.then(() => true), new Promise(r => setTimeout(() => r(false), 8000))]);
+  }
   const items = cart.map(i => {
     const p = products.find(x => x.id === i.id);
     return p ? { id: p.id, name: p.name, price: p.price, qty: i.qty, emoji: p.emoji, seller_document_id: p.documentId || null } : null;
   }).filter(Boolean);
-  if (!items.length) { err.textContent = 'העגלה ריקה.'; err.style.display = 'block'; return; }
+  if (!loaded && items.length < cart.length) { showFormFeedback(form, err, 'המוצרים שבעגלה עדיין נטענים מהשרת. נסו שוב בעוד רגע - לא נשלח כלום.'); return; }
+  if (!items.length) { showFormFeedback(form, err, 'העגלה ריקה - אין מה להזמין. הוסיפו מוצרים מהחנות ואז חזרו לכאן.', { actions: [{ label: 'לחנות', href: 'products.html' }] }); return; }
+  // לא סומכים על בועת הדפדפן (לא מוצגת בדפדפני וואטסאפ/טלגרם): ליד הכפתור מוצג מה חסר
+  if (!validateFormFriendly(form, err)) return;
   const f = Object.fromEntries(new FormData(form));
   const data = {
     customer_name: `${f.first_name} ${f.last_name}`.trim(),
@@ -142,12 +151,17 @@ async function handleCheckout(e) {
     note: f.note, payment_method: f.pay, items,
   };
   const btn = document.getElementById('checkoutBtn');
-  btn.disabled = true;
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> שולח הזמנה...';
-  try {
-    const r = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error || 'ההזמנה נכשלה');
+  await withBusyButton(btn, '<i class="fas fa-spinner fa-spin"></i> שולח הזמנה...', async () => {
+    let r = null, json = {};
+    try {
+      r = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      json = await readJson(r);
+    } catch { r = null; }
+    if (!r || !r.ok) {
+      // הטופס והעגלה נשארים מלאים; ההודעה ליד הכפתור
+      showFormFeedback(form, err, failureMessage(r, json, 'שליחת ההזמנה נכשלה בגלל תקלה זמנית. העגלה והפרטים שמורים - נסו שוב בעוד רגע.'));
+      return;
+    }
     cart = [];
     saveCart();
     document.getElementById('orderNumber').textContent = json.order?.order_number || '';
@@ -155,12 +169,7 @@ async function handleCheckout(e) {
     document.getElementById('checkoutSuccess').hidden = false;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     toast('ההזמנה התקבלה! אישור נשלח לאימייל', 'fa-check-circle');
-  } catch (ex) {
-    err.textContent = ex.message === 'Failed to fetch' ? 'אין חיבור לשרת. נסו שוב.' : ex.message;
-    err.style.display = 'block';
-    btn.disabled = false;
-    btn.innerHTML = '<i class="fas fa-paper-plane"></i> שליחת ההזמנה';
-  }
+  });
 }
 </script>
 </body>

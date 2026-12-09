@@ -373,11 +373,11 @@ async function cancelOrder(documentId, btn) {
   btn.disabled = true;
   try {
     const r = await fetch('/api/orders?cancel=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentId }) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error && json.error !== 'failed' ? json.error : 'הביטול נכשל - נסו שוב');
+    const json = await readJson(r);
+    if (!r.ok) throw new Error(failureMessage(r, json, 'הביטול נכשל - נסו שוב בעוד רגע'));
     loadOrders(true);
   } catch (e) {
-    alert(e.message);
+    toast(e instanceof TypeError ? failureMessage(null) : e.message, 'fa-circle-exclamation', 5000);
     btn.disabled = false;
   }
 }

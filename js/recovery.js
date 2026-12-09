@@ -91,9 +91,10 @@
       btn.textContent = 'שולח…';
       if (resend) $('resendError').hidden = true;
       else showError('');
+      let ok = false;
       try {
         const r = await post('forgot', { email });
-        if (r.ok) return showSent(email);
+        if (r.ok) { ok = true; return showSent(email); }
         const msg =
           r.status === 429
             ? 'ביקשתם יותר מדי פעמים. נסו שוב בעוד כמה דקות.'
@@ -110,10 +111,11 @@
           $('resendError').textContent = msg;
           $('resendError').hidden = false;
         } else showError(msg);
+      } finally {
+        // הכפתור לעולם לא נתקע. אחרי שליחה חוזרת מוצלחת הטיימר (showSent) כבר ניהל אותו.
+        if (!(ok && resend)) { btn.disabled = false; btn.textContent = label; }
+        if (resend && !ok) startCooldown();
       }
-      btn.disabled = false;
-      btn.textContent = label;
-      if (resend) startCooldown();
     }
 
     form.addEventListener('submit', (e) => {
@@ -173,7 +175,6 @@
       $('meterLabel').textContent = LABELS[level];
       const mismatch = cf.value.length > 0 && pw.value !== cf.value;
       $('mismatch').hidden = !mismatch;
-      submit.disabled = !(pw.value.length >= 6 && pw.value === cf.value);
     }
     pw.addEventListener('input', refresh);
     cf.addEventListener('input', refresh);
@@ -191,8 +192,10 @@
       showError('');
       if (pw.value.length < 6) return showError('הסיסמה צריכה להכיל לפחות 6 תווים.');
       if (pw.value !== cf.value) return showError('שתי הסיסמאות לא זהות. נסו שוב.');
+      if (submit.disabled) return;
       submit.disabled = true;
       submit.textContent = 'שומר…';
+      let done = false;
       try {
         const r = await post('reset', { code, password: pw.value });
         if (r.ok && r.data.user) {
@@ -200,10 +203,13 @@
           try { localStorage.setItem('noshop_user', JSON.stringify(r.data.user)); } catch (_) { /* חסום */ }
           $('formView').hidden = true;
           $('doneView').hidden = false;
+          done = true;
           setTimeout(() => { location.href = '/'; }, 1200);
           return;
         }
         if (r.data && r.data.error === 'expired') return showInvalid('הקישור כבר נוצל או שפג תוקפו (הוא תקף לשעתיים).');
+        if (r.data && r.data.error === 'short') return showError('הסיסמה צריכה להכיל לפחות 6 תווים.');
+        if (r.data && r.data.error === 'long') return showError('הסיסמה ארוכה מדי - עד 72 בתים (אותיות בעברית תופסות יותר מאות באנגלית). בחרו סיסמה קצרה יותר.');
         showError(
           r.status === 429
             ? 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.'
@@ -211,9 +217,10 @@
         );
       } catch (err) {
         showError('תקלה זמנית בשרת. נסו שוב בעוד רגע.');
+      } finally {
+        // הכפתור לעולם לא נתקע; הסיסמה שהוקלדה נשארת בשדות
+        if (!done) { submit.disabled = false; submit.textContent = 'שמירת הסיסמה והתחברות'; }
       }
-      submit.textContent = 'שמירת הסיסמה והתחברות';
-      refresh();
     });
 
     refresh();

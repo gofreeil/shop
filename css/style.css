@@ -1085,6 +1085,17 @@ input, textarea { font-family: inherit; font-size: inherit; }
 .form-field input.field-invalid, .form-field textarea.field-invalid, .form-field select.field-invalid { border-color: #ef4444; background: rgba(239,68,68,0.06); }
 .form-field.has-error > label { color: #dc2626; }
 .consent.has-error { outline: 2px solid #ef4444; outline-offset: 4px; border-radius: 10px; }
+/* משוב ליד כפתור השליחה (showFormFeedback ב-main.js): מה חסר / מה קרה / מה לעשות עכשיו */
+.form-feedback { padding: 12px 14px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #b91c1c; font-size: 14px; line-height: 1.6; }
+.form-feedback.note { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.3); color: #92400e; }
+.form-feedback .ff-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.form-feedback .ff-actions .btn { padding: 6px 12px; font-size: 13px; }
+/* תיבת אישור שחסרה: מהבהבת בכתום עד שמסמנים אותה (flashConsent) */
+@keyframes consent-blink {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); background: transparent; }
+  50% { box-shadow: 0 0 0 4px rgba(245,158,11,0.95); background: rgba(245,158,11,0.2); }
+}
+.consent-blink { animation: consent-blink .7s ease-in-out 5; border-radius: 10px; }
 
 /* בחירת אמצעי תשלום בצ'קאאוט - המסגרת עוברת לאפשרות שנבחרה */
 .pay-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

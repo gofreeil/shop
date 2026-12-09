@@ -109,13 +109,13 @@
           <div class="form-field"><label>תיאור קצר (אופציונלי)</label><input type="text" name="short_description" maxlength="80" placeholder="למשל: כבישה קרה מהגליל"><p class="hint" style="margin:6px 0 0">שורה אחת שמופיעה ליד שם המוצר בכרטיס בחנות.</p></div>
           <div class="form-field"><label>קטגוריה *</label><select name="category" id="categorySelect" required></select></div>
           <div class="form-row">
-            <div class="form-field"><label>מחיר לצרכן בש"ח (כולל מע"מ) *</label><input type="number" name="price" id="priceInput" min="1" max="1000000" step="0.5" required placeholder="100" oninput="updateCommission()"></div>
-            <div class="form-field"><label>מחיר לפני הנחה (אופציונלי)</label><input type="number" name="old_price" min="1" step="0.5" placeholder="ריק = בלי מחיר קודם"></div>
+            <div class="form-field"><label>מחיר לצרכן בש"ח (כולל מע"מ) *</label><input type="number" name="price" id="priceInput" min="1" max="1000000" step="0.01" required placeholder="100" inputmode="decimal" oninput="updateCommission()"></div>
+            <div class="form-field"><label>מחיר לפני הנחה (אופציונלי)</label><input type="number" name="old_price" min="1" step="0.01" placeholder="ריק = בלי מחיר קודם" inputmode="decimal"></div>
           </div>
           <p class="hint" style="margin:-4px 0 0">מחיר לפני הנחה: אם המוצר במבצע, כתבו כאן את המחיר המקורי שלו. הלקוח יראה אותו מחוק ליד המחיר החדש (למשל <s>129</s> ← 100). השאירו ריק אם אין הנחה - אז לא יוצג ללקוח שום מחיר קודם. הטקסט האפור בתוך התיבה הוא רק הסבר, הוא לא נשמר ולא מוצג לאף אחד.</p>
           <div class="form-field">
             <label>מחיר משלוח ללקוח בש"ח</label>
-            <input type="number" name="shipping_price" id="shippingInput" min="0" max="10000" step="0.5" value="35" placeholder="ריק = 35 (ברירת המחדל) · 0 = משלוח חינם" oninput="updateCommission()">
+            <input type="number" name="shipping_price" id="shippingInput" min="0" max="10000" step="0.01" inputmode="decimal" value="35" placeholder="ריק = 35 (ברירת המחדל) · 0 = משלוח חינם" oninput="updateCommission()">
             <p class="hint" style="margin:6px 0 0">נוסף למחיר המוצר ומוצג ללקוח בדף המוצר. ברירת המחדל 35 ₪ - אפשר לשנות. 0 - משלוח חינם. בהזמנה של כמה מוצרים שלכם הלקוח משלם משלוח אחד (הגבוה מביניהם).</p>
           </div>
           <div class="form-row">
@@ -131,7 +131,7 @@
               <label class="inline-check"><input type="checkbox" id="deliveryByCarrier"> בכפוף לחברת המשלוחים</label>
             </div>
           </div>
-          <div class="form-field"><label>קישור לאתר / קטלוג (אופציונלי)</label><input type="url" name="link" maxlength="300" placeholder="https://"></div>
+          <div class="form-field"><label>קישור לאתר / קטלוג (אופציונלי)</label><input type="url" name="link" maxlength="2000" placeholder="https://" inputmode="url"></div>
           <div class="form-field"><label>תיאור המוצר *</label><textarea name="description" rows="5" maxlength="2000" required placeholder="מה המוצר, למי הוא מתאים, מה כלול, מידות/משקל, הוראות שימוש. בלי הבטחות רפואיות או טענות שאינכם יכולים לגבות."></textarea></div>
 
           <div class="form-field">
@@ -142,6 +142,7 @@
               <i class="fas fa-images" style="font-size:28px;margin-bottom:6px;display:block"></i>
               <span id="imageDropText">לחצו לבחירת תמונות או גררו לכאן · JPG/PNG/WebP · עד 6 תמונות</span>
             </label>
+            <p class="hint" id="imgMsg" role="alert" style="margin-top:8px;margin-bottom:0;color:#b45309" hidden></p>
             <p class="hint" style="margin-top:8px;margin-bottom:0"><i class="fas fa-wand-magic-sparkles" style="color:var(--primary)"></i> אחרי ההעלאה אפשר לזום, למרכז ולסובב כל תמונה, לגרור כדי לשנות סדר, ולבחור איזו תהיה הראשית. התמונה הראשית מופיעה בכרטיס המוצר ובשיתוף ברשתות החברתיות.</p>
           </div>
 
@@ -350,12 +351,19 @@ async function renderItem(item) {
   item.out = canvasToJpeg(c);
 }
 async function addImages(files) {
-  const list = [...(files || [])].filter(f => f && f.type.startsWith('image/'));
+  const all = [...(files || [])];
+  const list = all.filter(f => f && f.type.startsWith('image/'));
+  const imgMsg = document.getElementById('imgMsg');
+  imgMsg.hidden = true;
+  // קובץ שאינו תמונה (PDF, מסמך) לא נעלם בשקט - אומרים מה קרה, ליד שדה התמונות
+  const notImages = all.length - list.length;
+  if (notImages) { imgMsg.textContent = `${notImages === 1 ? 'קובץ אחד אינו' : notImages + ' קבצים אינם'} תמונה ולכן לא נוסף. אפשר לבחור תמונות JPG, PNG או WebP.`; imgMsg.hidden = false; }
   if (!list.length) return;
   const room = MAX_IMAGES - gallery.length;
   if (room <= 0) return toast(`אפשר עד ${MAX_IMAGES} תמונות למוצר`, 'fa-circle-exclamation');
   if (list.length > room) toast(`נוספו ${room} תמונות - המקסימום הוא ${MAX_IMAGES}`, 'fa-circle-info');
   const added = [];
+  const unreadable = [];
   for (const file of list.slice(0, room)) {
     try {
       const src = await toEditSource(file);
@@ -364,7 +372,12 @@ async function addImages(files) {
       await renderItem(item);
       gallery.push(item);
       added.push(item);
-    } catch (ex) { toast(ex.message, 'fa-circle-exclamation'); }
+    } catch (ex) { unreadable.push(file.name || 'קובץ'); }
+  }
+  if (unreadable.length) {
+    // הודעה ליד שדה התמונות (טוסט נעלם אחרי שניות): איזה קובץ, למה, ומה לעשות
+    imgMsg.textContent = `לא הצלחנו לקרוא את ${unreadable.slice(0, 2).join(', ')}${unreadable.length > 2 ? ` ועוד ${unreadable.length - 2}` : ''} - ייתכן שהפורמט (למשל HEIC) לא נתמך. אפשר לבחור תמונת JPG או PNG.`;
+    imgMsg.hidden = false;
   }
   renderGallery();
   // פותחים מיד את העורך על התמונה הראשונה שנוספה - כך המוכר רואה איך היא תיחתך בכרטיס
@@ -781,11 +794,20 @@ async function submitProductOnce(form) {
   };
   const btn = document.getElementById('submitBtn');
   btn.disabled = true;
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> שולח...';
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> שולח... (העלאת תמונות יכולה לקחת עד דקה, אל תסגרו את הדף)';
+  let saved = false;
   try {
-    const r = await fetch('/api/seller-products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error || 'ההגשה נכשלה');
+    let r = null, json = {};
+    try {
+      r = await fetch('/api/seller-products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+      json = await readJson(r);
+    } catch { r = null; }
+    if (!r || !r.ok) {
+      showFormFeedback(form, err, failureMessage(r, json, 'ההגשה נכשלה בגלל תקלה זמנית בשרת. נסו שוב בעוד רגע.') + ' הפרטים והתמונות שמורים במכשיר ולא אבדו.');
+      return;
+    }
+    saved = true;
+    if (json.adjusted?.length) toast('המוצר נשמר. הקישור לא זוהה ככתובת ולכן לא נשמר - אפשר להוסיף אותו בעריכת המוצר', 'fa-circle-info', 6000);
     await clearProductDraft();
     // מאשרים חנות, לא מוצר: מוצר של חנות מאושרת עולה למדף מיד, ומוצר של חנות
     // שעדיין ממתינה יעלה אוטומטית ברגע שהחנות תאושר
@@ -797,8 +819,11 @@ async function submitProductOnce(form) {
     renderStore();
     loadMine();
   } catch (ex) {
-    err.textContent = (ex.message === 'Failed to fetch' ? 'אין חיבור לשרת. נסו שוב.' : ex.message) + ' - הפרטים והתמונות שמורים במכשיר ולא אבדו.';
-    err.style.display = 'block';
+    // שגיאת JS אחרי שהמוצר כבר נשמר בשרת: לא מציגים "נכשל" כדי שלא יישלח פעמיים
+    showFormFeedback(form, err, saved
+      ? 'המוצר נשמר בשרת, אבל הדף נתקל בתקלה בהצגת התוצאה. בדקו ב"המוצרים שהגשתי" - אין צורך לשלוח שוב.'
+      : 'משהו השתבש בשליחה. הפרטים והתמונות שמורים במכשיר ולא אבדו - נסו שוב.');
+    console.error('submitProduct', ex);
   } finally {
     btn.disabled = false;
     btn.innerHTML = '<i class="fas fa-cloud-arrow-up"></i> העלאת המוצר למדף';

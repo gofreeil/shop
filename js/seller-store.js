@@ -98,9 +98,14 @@ async function fetchAccountStore() {
 // שמירה בחשבון (upsert). מחזיר את הרשומה כפי שנשמרה בשרת; זורק Error עם הודעה לתצוגה.
 async function saveStoreToAccount(record) {
   const body = { ...pickStoreFields(record), contract_accepted: true, contract_version: record.contract_version };
-  const r = await fetch('/api/store', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(json.error || 'שמירת החנות נכשלה');
+  let r, json = {};
+  try {
+    r = await fetch('/api/store', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    json = await r.json().catch(() => ({}));
+  } catch { throw new Error(failureMessage(null)); }
+  if (!r.ok) throw new Error(failureMessage(r, json, 'שמירת החנות נכשלה בשרת. נסו שוב בעוד כמה דקות.'));
+  // השרת התאים שדה שלא התאים לעמודה במאגר (קישור ארוך מדי וכד') במקום להכשיל את השמירה
+  if (json.adjusted?.length) toast('החנות נשמרה. קישור אחד לא התאים ולכן הותאם או הושמט - אפשר לבדוק בעריכת החנות', 'fa-circle-info', 6000);
   return storeFromServer(json.store) || { ...record, synced: true };
 }
 // בכניסת משתמש: החנות שבחשבון גוברת על המקומית; חנות שנפתחה כאורח (מקומית בלבד)

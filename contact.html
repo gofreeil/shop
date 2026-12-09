@@ -81,17 +81,17 @@
         </div>
       </div>
       <div>
-        <form class="form-grid" onsubmit="handleContact(event)" style="background:var(--bg-card);padding:32px;border-radius:20px;border:1px solid var(--border)">
+        <form class="form-grid" onsubmit="handleContact(event)" novalidate style="background:var(--bg-card);padding:32px;border-radius:20px;border:1px solid var(--border)">
           <h2 style="font-size:24px">שלח לנו הודעה</h2>
           <div class="form-row">
-            <div class="form-field"><label>שם מלא *</label><input type="text" name="name" required></div>
-            <div class="form-field"><label>אימייל</label><input type="email" name="email"></div>
+            <div class="form-field"><label>שם מלא *</label><input type="text" name="name" required maxlength="100" autocomplete="name"></div>
+            <div class="form-field"><label>אימייל</label><input type="text" name="email" maxlength="160" inputmode="email" autocomplete="email" placeholder="אופציונלי"></div>
           </div>
-          <div class="form-field"><label>טלפון</label><input type="tel" name="phone"></div>
+          <div class="form-field"><label>טלפון</label><input type="tel" name="phone" maxlength="40" autocomplete="tel"></div>
           <div class="form-field"><label>נושא</label>
             <select name="subject"><option>שאלה כללית</option><option>בקשת החזרה</option><option>תמיכה טכנית</option><option>שיתוף פעולה</option></select>
           </div>
-          <div class="form-field"><label>הודעה *</label><textarea name="message" rows="6" required></textarea></div>
+          <div class="form-field"><label>הודעה *</label><textarea name="message" rows="6" required maxlength="1500"></textarea></div>
           <p class="hint" style="margin:0;color:var(--text-muted);font-size:13px">ההודעה נפתחת בוואטסאפ (או במייל) כשהיא כבר כתובה - נשאר רק ללחוץ "שליחה".</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button type="submit" class="btn btn-primary"><i class="fab fa-whatsapp"></i> שליחה בוואטסאפ</button>
@@ -120,6 +120,8 @@
 // של הגולש, אל הפרטים של יוצאים לחירות - ורק הוא לוחץ שליחה
 function handleContact(e) {
   e.preventDefault();
+  // בדפדפני וואטסאפ/טלגרם בועת הדפדפן לא מוצגת - מה חסר מוצג ליד הכפתורים
+  if (!validateFormFriendly(e.target)) return;
   const f = Object.fromEntries(new FormData(e.target));
   const from = [f.name, f.phone, f.email].filter(Boolean).join(' · ');
   const text = [`נושא: ${f.subject}`, f.message, '', from, '(נשלח מדף צור קשר בקניון החירות)'].join('\n');

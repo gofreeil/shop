@@ -217,12 +217,12 @@
         <label class="btn btn-ghost" id="editImgAdd" style="align-self:flex-start;padding:8px 14px;font-size:13px;cursor:pointer"><i class="fas fa-camera"></i> הוספת / החלפת תמונה<input type="file" accept="image/*" multiple hidden onchange="addEditImages(this.files); this.value=''"></label>
       </div>
       <div class="form-row">
-        <div class="form-field"><label>מחיר לצרכן בש"ח *</label><input type="number" name="price" min="1" max="1000000" step="0.5" required></div>
-        <div class="form-field"><label>מחיר לפני הנחה</label><input type="number" name="old_price" min="1" step="0.5" placeholder="ריק = בלי"></div>
+        <div class="form-field"><label>מחיר לצרכן בש"ח *</label><input type="number" name="price" min="1" max="1000000" step="0.01" inputmode="decimal" required></div>
+        <div class="form-field"><label>מחיר לפני הנחה</label><input type="number" name="old_price" min="1" step="0.01" inputmode="decimal" placeholder="ריק = בלי"></div>
       </div>
       <p class="sd-hint" style="margin:-4px 0 0">מחיר לפני הנחה מוצג ללקוח מחוק ליד המחיר החדש. השאירו ריק אם אין הנחה.</p>
       <div class="form-row">
-        <div class="form-field"><label>מחיר משלוח בש"ח</label><input type="number" name="shipping_price" min="0" max="10000" step="0.5" placeholder="ריק = 35 (ברירת המחדל) · 0 = חינם"></div>
+        <div class="form-field"><label>מחיר משלוח בש"ח</label><input type="number" name="shipping_price" min="0" max="10000" step="0.01" inputmode="decimal" placeholder="ריק = 35 (ברירת המחדל) · 0 = חינם"></div>
         <div class="form-field"><label>כמות במלאי</label><input type="number" name="quantity" min="0" step="1" placeholder="ריק = ללא הגבלה"></div>
       </div>
       <div class="form-field">
@@ -231,7 +231,7 @@
       </div>
       <div class="form-field"><label>תיאור קצר (ליד השם בכרטיס)</label><input type="text" name="short_description" maxlength="80"></div>
       <div class="form-field"><label>תיאור המוצר</label><textarea name="description" rows="6" maxlength="2000"></textarea></div>
-      <div class="form-field"><label>קישור לאתר / קטלוג</label><input type="url" name="link" maxlength="300" placeholder="https://"></div>
+      <div class="form-field"><label>קישור לאתר / קטלוג</label><input type="url" name="link" maxlength="2000" placeholder="https://" inputmode="url"></div>
       <div id="editError" style="display:none;padding:12px 14px;border-radius:10px;background:rgba(239,68,68,0.1);color:#b91c1c;font-size:14px"></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         <button type="submit" class="btn btn-primary" id="editSave"><i class="fas fa-check"></i> שמירת השינויים</button>
@@ -400,7 +400,7 @@ function renderProductsTable() {
     const vis = p.visibility || 'visible';
     return `<tr>
       <td><span class="sd-row-thumb">${thumb}</span><strong>${esc(p.name)}</strong></td>
-      <td><input type="number" class="sd-inv-input price" value="${Number(p.price)}" min="1" step="0.5" onchange="updateInventory('${esc(p.documentId)}','price',this.value,this)"></td>
+      <td><input type="number" class="sd-inv-input price" value="${Number(p.price)}" min="1" step="0.01" onchange="updateInventory('${esc(p.documentId)}','price',this.value,this)"></td>
       <td>
         <input type="number" class="sd-inv-input" value="${p.quantity ?? ''}" min="0" placeholder="ללא הגבלה" title="שדה ריק = מלאי ללא הגבלה" onchange="updateInventory('${esc(p.documentId)}','quantity',this.value,this)">
         ${low ? '<span class="sd-low-stock"><i class="fas fa-triangle-exclamation"></i> מלאי נמוך</span>' : ''}
@@ -411,7 +411,7 @@ function renderProductsTable() {
           ${Object.entries(VIS_LABELS).map(([v, l]) => `<option value="${v}"${vis === v ? ' selected' : ''}>${l}</option>`).join('')}
         </select>
         ${vis === 'unlisted' ? `<button type="button" class="btn btn-ghost" style="display:block;margin-top:6px;padding:4px 10px;font-size:12px;white-space:nowrap" onclick="copyPrivateLink(${Number(p.id) + 100000})" title="המוצר לא מופיע בחנות - רק מי שמקבל את הקישור רואה וקונה"><i class="fas fa-link"></i> העתקת קישור</button>` : ''}
-        ${vis === 'neighborhoods' ? `<input type="text" class="sd-inv-input" style="width:130px;margin-top:6px" placeholder="שכונות, מופרדות בפסיק" value="${esc(p.neighborhoods || '')}" onchange="updateInventory('${esc(p.documentId)}','neighborhoods',this.value,this)">` : ''}
+        ${vis === 'neighborhoods' ? `<input type="text" class="sd-inv-input" style="width:130px;margin-top:6px" placeholder="שכונות, מופרדות בפסיק" maxlength="255" value="${esc(p.neighborhoods || '')}" onchange="updateInventory('${esc(p.documentId)}','neighborhoods',this.value,this)">` : ''}
       </td>
       <td><span class="status-pill ${p.status}"><i class="fas ${icon}"></i> ${label}</span>${p.status === 'rejected' && p.rejection_reason ? `<div style="color:var(--text-muted);font-size:11px;margin-top:3px">${esc(p.rejection_reason)}</div>` : ''}</td>
       <td><button type="button" class="btn btn-ghost" style="padding:6px 12px;font-size:13px;white-space:nowrap" onclick="openProductEdit('${esc(p.documentId)}')"><i class="fas fa-pen-to-square"></i> עריכה</button></td>
@@ -428,9 +428,9 @@ async function updateInventory(documentId, field, value, input) {
   // שדה מספרי שרוקן = ללא הגבלה, ולכן נשלח null ולא מחרוזת ריקה
   const body = { documentId, [field]: value === '' ? null : value };
   try {
-    const r = await fetch('/api/seller-products?mine=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error || 'העדכון נכשל');
+    let r = null, json = {};
+    try { r = await fetch('/api/seller-products?mine=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); json = await readJson(r); } catch { r = null; }
+    if (!r || !r.ok) throw new Error(failureMessage(r, json, 'העדכון נכשל - נסו שוב בעוד רגע'));
     const idx = dashProducts.findIndex(p => p.documentId === documentId);
     if (idx >= 0) dashProducts[idx] = { ...dashProducts[idx], ...(json.item || {}) };
     renderStats();
@@ -523,15 +523,15 @@ async function deleteProduct() {
   btn.disabled = true;
   try {
     const r = await fetch('/api/seller-products?mine=1', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentId: p.documentId }) });
-    if (!r.ok) throw new Error();
+    if (!r.ok) throw new Error(failureMessage(r, await readJson(r), 'המחיקה נכשלה - נסו שוב'));
     dashProducts = dashProducts.filter(x => x.documentId !== p.documentId);
     onbSetProducts(dashProducts.length);
     closeProductEdit();
     renderStats();
     renderProductsTable();
     toast('המוצר נמחק', 'fa-circle-check');
-  } catch {
-    toast('המחיקה נכשלה - נסו שוב', 'fa-circle-exclamation');
+  } catch (ex) {
+    toast(ex.message && ex.message !== 'Failed to fetch' ? ex.message : failureMessage(null), 'fa-circle-exclamation', 4500);
   } finally {
     btn.disabled = false;
   }
@@ -556,18 +556,23 @@ async function saveProductEdit(e) {
   btn.disabled = true;
   btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> שומר...';
   try {
-    const r = await fetch('/api/seller-products?mine=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error && json.error !== 'failed' ? json.error : 'השמירה נכשלה - נסו שוב');
+    let r = null, json = {};
+    try { r = await fetch('/api/seller-products?mine=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); json = await readJson(r); } catch { r = null; }
+    if (!r || !r.ok) {
+      // הטופס נשאר פתוח ומלא, וההודעה ליד הכפתור
+      showFormFeedback(f, err, failureMessage(r, json, 'השמירה נכשלה בגלל תקלה זמנית - נסו שוב בעוד רגע.'));
+      return;
+    }
     const idx = dashProducts.findIndex(p => p.documentId === editingId);
     if (idx >= 0) dashProducts[idx] = { ...dashProducts[idx], ...(json.item || body) };
     closeProductEdit();
     renderStats();
     renderProductsTable();
     toast('המוצר עודכן', 'fa-circle-check');
+    if (json.adjusted?.length) toast('המוצר עודכן. הקישור לא זוהה ככתובת ולכן לא נשמר', 'fa-circle-info', 5000);
   } catch (ex) {
-    err.textContent = ex.message === 'Failed to fetch' ? 'אין חיבור לשרת. נסו שוב.' : ex.message;
-    err.style.display = 'block';
+    showFormFeedback(f, err, 'משהו השתבש בעדכון. נסו שוב.');
+    console.error('saveProductEdit', ex);
   } finally {
     btn.disabled = false;
     btn.innerHTML = '<i class="fas fa-check"></i> שמירת השינויים';
@@ -605,9 +610,9 @@ function myTracking(o) { return (o.items || []).find(it => it.tracking)?.trackin
 async function updateOrderFulfillment(documentId, patch, input) {
   input.disabled = true;
   try {
-    const r = await fetch('/api/orders?seller=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentId, ...patch }) });
-    const json = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(json.error && json.error !== 'failed' ? json.error : 'העדכון נכשל');
+    let r = null, json = {};
+    try { r = await fetch('/api/orders?seller=1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentId, ...patch }) }); json = await readJson(r); } catch { r = null; }
+    if (!r || !r.ok) throw new Error(failureMessage(r, json, 'העדכון נכשל - נסו שוב בעוד רגע'));
     const idx = dashOrders.findIndex(o => o.documentId === documentId);
     if (idx >= 0 && json.order) dashOrders[idx] = json.order;
     renderOrdersTable();

@@ -1,4 +1,4 @@
-const { STRAPI_URL, parseBody, authHeaders, isShopAdmin, strapiFetch } = require('./_shared');
+const { STRAPI_URL, parseBody, authHeaders, isShopAdmin, strapiFetch, strapiWrite, hebrewOr, summarize, jwtUserId } = require('./_shared');
 
 // הזמנות החנות - פרוקסי ל-shop-orders ב-Strapi המשותף
 // (community-backend/src/api/shop-order). ההתראות על כל רכישה (מנהלים: תיבה +
@@ -30,8 +30,12 @@ module.exports = async (req, res) => {
 				customer_address: b.customer_address, customer_city: b.customer_city, customer_zip: b.customer_zip,
 				note: b.note, payment_method: b.payment_method, items,
 			};
-			const r = await strapiFetch(ENDPOINT, { method: 'POST', headers: authHeaders(req), body: JSON.stringify({ data }) });
-			if (!r.ok) return res.status(r.status >= 500 ? 502 : r.status).json({ error: r.json?.error?.message || 'ההזמנה נכשלה' });
+			const r = await strapiWrite(ENDPOINT, { method: 'POST', headers: authHeaders(req), body: JSON.stringify({ data }) }, { where: 'orders POST', summary: summarize(data), user: jwtUserId(req) });
+			if (!r.ok) {
+				// הודעות Strapi באנגלית ("Internal Server Error") לא מוצגות ללקוח
+				const msg = hebrewOr(r.json?.error?.message, r.status >= 500 ? 'שליחת ההזמנה נכשלה בשרת. העגלה והפרטים שמורים - נסו שוב בעוד רגע.' : 'ההזמנה נכשלה');
+				return res.status(r.status >= 500 ? 502 : r.status).json({ error: msg });
+			}
 			return res.status(200).json({ order: r.json?.data ?? null });
 		}
 
@@ -50,12 +54,6 @@ module.exports = async (req, res) => {
 				return res.status(200).json({ items: r.json?.data ?? [] });
 			}
 			// ההזמנות שכוללות מוצר של המוכר המחובר (לוח המכוונים שלו) - הפריטים שלא שלו כבר סוננו בשרת
-			// הלקוח מבטל הזמנה שלו (Strapi אוכף בעלות ושההזמנה עוד חדשה)
-			if (req.query?.cancel) {
-				const r = await strapiFetch(`${ENDPOINT}/mine/${encodeURIComponent(documentId)}/cancel`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({}) });
-				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: r.json?.error?.message || 'failed' });
-				return res.status(200).json({ order: r.json?.data ?? null });
-			}
 			if (req.query?.seller) {
 				const r = await strapiFetch(ENDPOINT + '/mine-seller', { headers: authHeaders(req) });
 				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 401 : 502).json({ error: r.status === 401 || r.status === 403 ? 'נדרשת התחברות' : 'failed' });
@@ -72,24 +70,32 @@ module.exports = async (req, res) => {
 			const b = parseBody(req);
 			const documentId = String(b.documentId || '').trim();
 			if (!documentId) return res.status(400).json({ error: 'missing id' });
+			// הלקוח מבטל הזמנה שלו (Strapi אוכף בעלות ושההזמנה עוד חדשה). הענף הזה ישב בטעות בתוך
+			// ה-GET (ופנה ל-documentId שלא הוגדר שם), ולכן "ביטול ההזמנה" בחשבון נפל תמיד.
+			if (req.query?.cancel) {
+				const r = await strapiWrite(`${ENDPOINT}/mine/${encodeURIComponent(documentId)}/cancel`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({}) }, { where: 'orders cancel', summary: { documentId: documentId.length }, user: jwtUserId(req) });
+				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: hebrewOr(r.json?.error?.message, 'failed') });
+				return res.status(200).json({ order: r.json?.data ?? null });
+			}
 			if (req.query?.seller) {
 				const data = {};
 				if (['new', 'confirmed', 'shipped', 'completed'].includes(b.status)) data.status = b.status;
 				if (typeof b.tracking === 'string') data.tracking = b.tracking.slice(0, 120);
-				const r = await strapiFetch(`${ENDPOINT}/mine-seller/${encodeURIComponent(documentId)}`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({ data }) });
-				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: r.json?.error?.message || 'failed' });
+				const r = await strapiWrite(`${ENDPOINT}/mine-seller/${encodeURIComponent(documentId)}`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({ data }) }, { where: 'orders PUT seller', summary: summarize(data), user: jwtUserId(req) });
+				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: hebrewOr(r.json?.error?.message, 'failed') });
 				return res.status(200).json({ order: r.json?.data ?? null });
 			}
 			const data = {};
 			if (['new', 'confirmed', 'shipped', 'completed', 'cancelled'].includes(b.status)) data.status = b.status;
 			if (typeof b.admin_note === 'string') data.admin_note = b.admin_note.slice(0, 2000);
-			const r = await strapiFetch(`${ENDPOINT}/${encodeURIComponent(documentId)}`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({ data }) });
-			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: r.json?.error?.message || 'failed' });
+			const r = await strapiWrite(`${ENDPOINT}/${encodeURIComponent(documentId)}`, { method: 'PUT', headers: authHeaders(req), body: JSON.stringify({ data }) }, { where: 'orders PUT', summary: summarize(data), user: jwtUserId(req) });
+			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: hebrewOr(r.json?.error?.message, 'failed') });
 			return res.status(200).json({ order: r.json?.data ?? null });
 		}
 
 		return res.status(405).json({ error: 'method' });
-	} catch {
+	} catch (e) {
+		console.error('[orders] unexpected:', req.method, String(e?.stack || e).slice(0, 600));
 		return res.status(500).json({ error: 'server' });
 	}
 };

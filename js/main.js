@@ -19,14 +19,25 @@ function toast(msg, icon = 'fa-check-circle', ms = 2500) {
   t._timer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-// === אימות טפסים ידידותי ===
-// לא סומכים על בועת השגיאה של הדפדפן: בדפדפנים פנימיים (וואטסאפ/פייסבוק) ובחלק
-// מהטלפונים היא לא מופיעה, והלחיצה על "שליחה" נראית כמו קפיצה למעלה בלי סיבה.
-// כאן: אומרים במילים מה חסר, מסמנים את השדה באדום וממקדים אליו.
+// === טפסים סלחניים ===
+// לא חוסמים משתמש על קלט לא חוקי, מסבירים לו ליד הכפתור מה קרה, ושום מה שהוקלד לא נמחק.
+// לא סומכים על בועת השגיאה של הדפדפן: בדפדפנים פנימיים (וואטסאפ/פייסבוק/טלגרם) ובחלק
+// מהטלפונים היא לא מופיעה, והלחיצה על "שליחה" נראית כמו "לחצתי ולא קרה כלום".
+// כאן: אומרים במילים מה חסר (ליד הכפתור ובטווח הראייה), מסמנים את השדות באדום וממקדים אליהם.
+// עמודת string ב-Strapi היא 255 תווים; ערך ארוך יותר מפיל את השמירה ב-500 גנרי.
+const FIELD_MAX = 255;
+
+// שם קצר לשדה, להודעה ("טלפון החנות (מוצג ללקוחות) *" -> "טלפון החנות")
 function fieldLabel(el) {
   const box = el.closest('.form-field, .consent, label');
-  const raw = box?.querySelector('label, strong')?.textContent || el.placeholder || el.name || '';
-  return raw.replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim() || 'שדה חובה';
+  let raw = box?.querySelector('label, strong')?.textContent || '';
+  if (!raw && box?.tagName === 'LABEL') { // תווית שעוטפת את השדה: הטקסט שלה בלי השדות עצמם
+    const c = box.cloneNode(true);
+    c.querySelectorAll('input, select, textarea, small').forEach(n => n.remove());
+    raw = c.textContent;
+  }
+  raw = raw || el.placeholder || el.name || '';
+  return raw.replace(/\s*\([^)]*\)/g, '').replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim() || 'שדה חובה';
 }
 function fieldProblem(el) {
   const v = el.validity;
@@ -35,6 +46,7 @@ function fieldProblem(el) {
   if (v.typeMismatch && el.type === 'url') return 'קישור לא תקין';
   if (v.rangeUnderflow) return `הערך קטן מדי (מינימום ${el.min})`;
   if (v.rangeOverflow) return `הערך גדול מדי (מקסימום ${el.max})`;
+  if (v.tooShort) return `קצר מדי (לפחות ${el.minLength} תווים)`;
   if (v.stepMismatch) return 'מספר לא תקין';
   if (v.badInput) return 'יש להקליד מספר';
   if (v.tooLong) return 'הטקסט ארוך מדי';
@@ -47,24 +59,150 @@ function markFieldInvalid(el) {
   el.addEventListener('input', clear, { once: true });
   el.addEventListener('change', clear, { once: true });
 }
-// מחזיר true אם הטופס תקין; אחרת מציג הודעה (ב-errEl אם יש, ובטוסט) וגולל לשדה הראשון
+
+// קישור שהודבק כהודעה שלמה, בלי https://, או ארוך מדי: מתאימים במקום לדחות.
+// מחלצים את ה-URL מהטקסט, משלימים https:// לדומיין חשוף, ואם עדיין ארוך - בלי ?query.
+// ריק = אין כתובת שאפשר לשמור (שדה אופציונלי לא מפיל את השמירה, רק לא נשמר).
+function fitUrlValue(raw, max = FIELD_MAX) {
+  const v = String(raw ?? '').trim();
+  if (!v) return '';
+  let url = v.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '';
+  if (!url) {
+    const bare = v.match(/(?:^|\s)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/[^\s"'<>]*)?)(?=\s|$)/i)?.[1];
+    if (bare) url = 'https://' + bare;
+  }
+  url = url.replace(/[)\].,;:!?]+$/, '');
+  if (url.length > max) url = url.split(/[?#]/)[0];
+  return url && url.length <= max ? url : '';
+}
+// מתאים שדה קישור במקום; מחזיר הערה קצרה למשתמש אם שינינו משהו ('' אם לא)
+function fitUrlField(el) {
+  const before = el.value.trim();
+  if (!before) return '';
+  const after = fitUrlValue(before);
+  if (after === before) return '';
+  el.value = after;
+  const label = fieldLabel(el);
+  return after ? `${label}: הכתובת חולצה מהטקסט שהודבק` : `${label}: לא זוהתה כתובת בטקסט, ולכן השדה נוקה`;
+}
+// טלפון: משאירים ספרות, + - ( ) ורווחים (מי שהדביק "050-1234567 דני" לא נחסם)
+function fitPhoneField(el) {
+  const v = el.value.trim();
+  const t = v.replace(/[^\d+\-().\s]/g, '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim();
+  if (t !== v) el.value = t;
+}
+// הדבקה/יציאה משדה קישור מנקה מיד, כך שהמשתמש רואה מה יישמר
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el?.matches?.('input[type=url]')) { const n = fitUrlField(el); if (n) toast(n, 'fa-circle-info', 4000); }
+  else if (el?.matches?.('input[type=tel]')) fitPhoneField(el);
+});
+
+// הודעת כשל בעברית פשוטה: מה קרה, ומה לעשות עכשיו. res = null כשאין תשובה בכלל (רשת).
+// הודעה שהשרת כבר כתב בעברית עוברת כמו שהיא; "Internal Server Error" באנגלית לא.
+async function readJson(res) { try { return await res.json(); } catch { return {}; } }
+function failureMessage(res, json, fallback = 'תקלה זמנית בשרת. נסו שוב בעוד רגע - מה שמילאתם נשאר בטופס.') {
+  if (!res) return 'אין חיבור לשרת. בדקו את האינטרנט ונסו שוב - מה שמילאתם נשאר בטופס.';
+  if (res.status === 413) return 'הבקשה גדולה מדי להעברה (בדרך כלל בגלל התמונות). הסירו תמונה אחת או כמה ונסו שוב.';
+  if (res.status === 429) return 'יותר מדי ניסיונות ברצף. חכו דקה ונסו שוב.';
+  const msg = json && typeof json.error === 'string' ? json.error : '';
+  if (/[\u0590-\u05FF]/.test(msg)) return msg;
+  if (res.status === 401 || res.status === 403) return 'ההתחברות פגה. התחברו מחדש ונסו שוב - מה שמילאתם נשאר בטופס.';
+  return fallback;
+}
+
+// תיבת משוב ליד כפתור השליחה: errEl אם יש בדף (למשל #submitError), אחרת נוצרת לפני הכפתור
+function feedbackBox(form, errEl) {
+  if (errEl) return errEl;
+  let box = form.querySelector('.form-feedback[data-auto]');
+  if (box) return box;
+  box = document.createElement('div');
+  box.className = 'form-feedback';
+  box.setAttribute('role', 'alert');
+  box.dataset.auto = '1';
+  box.hidden = true;
+  const btn = [...form.querySelectorAll('[type=submit], button:not([type])')].pop();
+  const anchor = btn && (btn.parentElement === form || btn.parentElement.classList.contains('form-grid') ? btn : btn.parentElement);
+  if (anchor?.parentNode) anchor.parentNode.insertBefore(box, anchor); else form.appendChild(box);
+  return box;
+}
+// מציג הודעה ליד הכפתור וגולל אליה. actions: [{label, href | onClick}] - פעולה אחת-שתיים שפותרות את הבעיה.
+function showFormFeedback(form, errEl, text, { actions = [], note = false, scroll = true } = {}) {
+  const box = feedbackBox(form, errEl);
+  box.textContent = text;
+  if (actions.length) {
+    const row = document.createElement('div');
+    row.className = 'ff-actions';
+    for (const a of actions) {
+      const el = document.createElement(a.href ? 'a' : 'button');
+      if (a.href) el.href = a.href; else el.type = 'button';
+      el.className = 'btn btn-ghost';
+      el.textContent = a.label;
+      if (a.onClick) el.addEventListener('click', a.onClick);
+      row.appendChild(el);
+    }
+    box.appendChild(row);
+  }
+  box.classList.toggle('note', !!note);
+  box.hidden = false;
+  box.style.display = 'block';
+  if (scroll) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return box;
+}
+function clearFormFeedback(form, errEl) {
+  const box = errEl || form.querySelector('.form-feedback[data-auto]');
+  if (box) { box.hidden = true; box.style.display = 'none'; }
+}
+// תיבת אישור (תנאים/הסכם) שחסרה: גוללים אליה ומהבהבים אותה בכתום עד שמסמנים
+function flashConsent(el) {
+  const row = el.closest('.consent, label') || el;
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('consent-blink');
+  void row.offsetWidth; // מאפס את האנימציה אם כבר רצה
+  row.classList.add('consent-blink');
+  setTimeout(() => row.classList.remove('consent-blink'), 3400);
+}
+// כפתור שליחה שלעולם לא נתקע: מציג מה קורה בזמן השמירה, ומחזיר את עצמו (finally) גם כשהשליחה נכשלה
+async function withBusyButton(btn, busyHtml, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return;
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = busyHtml;
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.innerHTML = html; }
+}
+
+// מחזיר true אם הטופס תקין; אחרת מציג ליד הכפתור מה חסר (כל השדות, בשמות קצרים), מסמן אותם באדום,
+// גולל להודעה וממקד את הראשון. טופס עם novalidate: הבדיקה כאן, לא הבועה של הדפדפן.
 function validateFormFriendly(form, errEl) {
-  // קישור בלי https:// - משלימים במקום לדחות
-  form.querySelectorAll('input[type=url]').forEach(el => {
-    const v = el.value.trim();
-    if (v && !/^[a-z]+:\/\//i.test(v)) el.value = 'https://' + v;
-  });
-  const bad = [...form.elements].filter(el => el.willValidate && !el.checkValidity());
-  if (!bad.length) return true;
+  // קישור בלי https:// / הודעה שלמה שהודבקה / ארוך מדי - מתאימים במקום לדחות
+  const notes = [];
+  form.querySelectorAll('input[type=url]').forEach(el => { const n = fitUrlField(el); if (n) notes.push(n); });
+  form.querySelectorAll('input[type=tel]').forEach(fitPhoneField);
+  // input/select/textarea בלבד: :invalid לבד תופס גם את form ו-fieldset
+  const bad = [...form.querySelectorAll('input:invalid, select:invalid, textarea:invalid')];
+  if (!bad.length) {
+    clearFormFeedback(form, errEl);
+    if (notes.length) toast(notes.length > 1 ? `${notes[0]} (ועוד ${notes.length - 1})` : notes[0], 'fa-circle-info', 4500);
+    return true;
+  }
   bad.forEach(markFieldInvalid);
-  const first = bad[0];
-  const msg = `${fieldProblem(first)}: ${fieldLabel(first)}` + (bad.length === 2 ? ' (ועוד שדה אחד מסומן באדום)' : bad.length > 2 ? ` (ועוד ${bad.length - 1} שדות מסומנים באדום)` : '');
-  if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
-  toast(msg, 'fa-circle-exclamation');
-  first.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  setTimeout(() => { try { first.focus({ preventScroll: true }); } catch {} }, 400);
+  const isConsent = el => el.type === 'checkbox' && !!el.closest('.consent');
+  const onlyConsent = bad.every(isConsent);
+  const first = bad.find(el => !isConsent(el)) || bad[0];
+  const names = [...new Set(bad.map(el => fieldLabel(el) + (el.validity.valueMissing ? '' : ` (${fieldProblem(el)})`)))];
+  const text = onlyConsent
+    ? `יש לסמן את תיבת האישור שמהבהבת בכתום: ${names.join(', ')}`
+    : bad.every(el => el.validity.valueMissing)
+      ? `חסר למלא: ${names.join(', ')}`
+      : `יש להשלים או לתקן: ${names.join(', ')}`;
+  showFormFeedback(form, errEl, text, { scroll: !onlyConsent });
+  if (onlyConsent) flashConsent(first);
+  else setTimeout(() => { try { first.focus({ preventScroll: true }); } catch {} }, 400);
   return false;
 }
+
 // טפסים שעדיין משתמשים באימות של הדפדפן: תופסים את השדה הלא-תקין הראשון בכל
 // ניסיון שליחה ומוסיפים הסבר וסימון - גם כשהבועה של הדפדפן לא מופיעה
 document.addEventListener('invalid', e => {
@@ -451,11 +589,14 @@ function htmlEsc(s) {
 }
 
 async function adminPut(payload) {
-  const res = await fetch('/api/seller-products', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-  });
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.error && body.error !== 'failed' ? body.error : 'הפעולה נכשלה - נסו שוב');
+  let res;
+  try {
+    res = await fetch('/api/seller-products', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+  } catch { throw new Error(failureMessage(null)); }
+  const body = await readJson(res);
+  if (!res.ok) throw new Error(failureMessage(res, body, 'הפעולה נכשלה - נסו שוב'));
   return body;
 }
 
@@ -469,11 +610,11 @@ async function adminProductAction(id, action) {
       const res = await fetch('/api/seller-products', {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentId: p.documentId })
       });
-      if (!res.ok) throw new Error('המחיקה נכשלה - נסו שוב');
+      if (!res.ok) throw new Error(failureMessage(res, await readJson(res), 'המחיקה נכשלה - נסו שוב'));
     } else {
       await adminPut({ documentId: p.documentId, visibility: action === 'hide' ? 'hidden' : 'visible' });
     }
-  } catch (err) { return toast(err.message, 'fa-circle-exclamation'); }
+  } catch (err) { return toast(err instanceof TypeError ? failureMessage(null) : err.message, 'fa-circle-exclamation'); }
   if (action === 'show') {
     p.visibility = 'visible';
     toast('המוצר חזר לתצוגה');
@@ -496,7 +637,7 @@ function openAdminEdit(id) {
   toggleAdminGear(false);
   const v = k => htmlEsc(htmlDecode(p[k] ?? ''));
   info.innerHTML = `
-    <form class="admin-edit-form" onsubmit="event.preventDefault();saveAdminEdit(${p.id}, this)">
+    <form class="admin-edit-form" novalidate onsubmit="event.preventDefault();saveAdminEdit(${p.id}, this)">
       <h3><span>⚙️</span> עריכת המוצר <small>(סופר-אדמין)</small></h3>
       <label>שם המוצר<input name="name" required maxlength="120" value="${v('name')}"></label>
       <div class="row">
@@ -514,7 +655,7 @@ function openAdminEdit(id) {
       <label class="inline-check"><input type="checkbox" name="delivery_by_carrier" value="true"${p.deliveryByCarrier ? ' checked' : ''}> אספקה בכפוף לחברת המשלוחים</label>
       <label>תיאור קצר (ליד השם בכרטיס)<input name="short_description" maxlength="80" value="${v('shortDesc')}"></label>
       <label>תיאור<textarea name="description" rows="8" maxlength="2000">${v('desc')}</textarea></label>
-      <label>קישור חיצוני<input name="link" type="url" maxlength="300" placeholder="https://" value="${v('link')}"></label>
+      <label>קישור חיצוני<input name="link" type="url" maxlength="2000" placeholder="https://" inputmode="url" value="${v('link')}"></label>
       <label>תצוגה<select name="visibility">
         <option value="visible"${(p.visibility || 'visible') === 'visible' ? ' selected' : ''}>מופיע באתר</option>
         <option value="hidden"${p.visibility === 'hidden' ? ' selected' : ''}>לא מופיע</option>
@@ -532,15 +673,18 @@ function openAdminEdit(id) {
 async function saveAdminEdit(id, form) {
   const p = products.find(x => x.id === id);
   if (!p) return;
+  // הבדיקה שלנו (לא הבועה של הדפדפן); קישור שהודבק מותאם במקום, ולכן קוראים את הערכים אחריה
+  if (!validateFormFriendly(form)) return;
   const f = Object.fromEntries(new FormData(form));
   const btn = form.querySelector('button[type="submit"]');
-  btn.disabled = true;
+  let saved;
   try {
-    await adminPut({ documentId: p.documentId, ...f, delivery_by_carrier: f.delivery_by_carrier === 'true' });
+    saved = await withBusyButton(btn, '<i class="fas fa-spinner fa-spin"></i> שומר...', () =>
+      adminPut({ documentId: p.documentId, ...f, delivery_by_carrier: f.delivery_by_carrier === 'true' }));
   } catch (err) {
-    btn.disabled = false;
-    return toast(err.message, 'fa-circle-exclamation');
+    return showFormFeedback(form, null, err.message);
   }
+  if (saved?.adjusted?.length) toast('נשמר. הקישור לא זוהה ככתובת ולכן לא נשמר', 'fa-circle-info', 5000);
   const num = s => (s === '' ? null : Number(s));
   Object.assign(p, {
     name: htmlEsc(f.name.trim()), category: f.category, emoji: htmlEsc(f.emoji.trim() || '📦'),
@@ -989,7 +1133,7 @@ function rvFormHtml() {
     <label class="rv-label-sm" for="rvBody">הערות על המוצר:</label>
     <div class="rv-body-row">
       <textarea id="rvBody" rows="3" maxlength="1000" placeholder="איכות המוצר, התאמה לתיאור ולתמונות, זמן האספקה, השירות של המוכר וכו'" oninput="rv.draft=this.value">${htmlEsc(rv.draft)}</textarea>
-      <button type="button" class="btn btn-primary" onclick="rvSubmit()" ${currentUser && !rv.rating ? 'disabled' : ''} ${rv.busy.submit ? 'disabled' : ''}>${rv.busy.submit ? 'שולח…' : mine ? 'עדכון הדירוג' : 'שלח דירוג ותגובה'}</button>
+      <button type="button" class="btn btn-primary" onclick="rvSubmit()" ${rv.busy.submit ? 'disabled' : ''}>${rv.busy.submit ? 'שולח…' : mine ? 'עדכון הדירוג' : 'שלח דירוג ותגובה'}</button>
     </div>
     <div class="rv-register" id="rvRegister" hidden>
       <span>🔒</span>
@@ -1052,19 +1196,25 @@ function rvRate(n) {
   rvDraw();
 }
 async function rvSubmit() {
-  if (rvNeedLogin() || !rv.rating || rv.busy.submit) return;
+  if (rvNeedLogin() || rv.busy.submit) return;
+  if (!rv.rating) {
+    const stars = document.querySelector('#qvComments .rv-stars');
+    if (stars) flashConsent(stars);
+    toast('בחרו דירוג בכוכבים (1 עד 5) ואז לחצו שוב - מה שכתבתם נשמר', 'fa-star', 4500);
+    return;
+  }
   rv.busy.submit = true;
   rvDraw();
   try {
     const r = await fetch('/api/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ product_id: rv.id, rating: rv.rating, body: rv.draft.trim() }) });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) { toast('נדרשת הרשמה כדי לדרג ולהגיב', 'fa-lock'); openAuth('login', 'דירוג ותגובה על המוצר'); return; }
-    if (!r.ok || !j.item) { toast(j.error || 'השליחה נכשלה - נסו שוב בעוד מספר רגעים', 'fa-circle-exclamation'); return; }
+    if (!r.ok || !j.item) { toast(failureMessage(r, j, 'השליחה נכשלה - נסו שוב בעוד רגע. מה שכתבתם נשמר.'), 'fa-circle-exclamation', 5000); return; }
     rv.thanks = true;
     rv.busy.submit = false;
     await renderComments(rv.id);
   } catch {
-    toast('השליחה נכשלה - נסו שוב בעוד מספר רגעים', 'fa-circle-exclamation');
+    toast(failureMessage(null), 'fa-circle-exclamation', 5000);
   } finally {
     rv.busy.submit = false;
     rvDraw();
@@ -1115,7 +1265,7 @@ async function rvSendReply(docId) {
     rv.replyDraft[docId] = '';
     rv.replyOpen[docId] = false;
   } catch (e) {
-    toast(e.message || 'שליחת התגובה נכשלה, נסו שוב', 'fa-circle-exclamation');
+    toast(/[\u0590-\u05FF]/.test(e.message) ? e.message : 'שליחת התגובה נכשלה, נסו שוב - מה שכתבתם נשמר', 'fa-circle-exclamation', 4500);
   } finally {
     rv.busy['reply' + docId] = false;
     rvRedrawItem(docId);
@@ -1449,24 +1599,25 @@ function ensureAuthModal() {
         <div style="flex:1;height:1px;background:var(--border)"></div>
       </div>
 
-      <form class="auth-form active" data-tab="login" onsubmit="handleLogin(event)">
+      <form class="auth-form active" data-tab="login" onsubmit="handleLogin(event)" novalidate>
         <h2 style="font-size:22px;margin-bottom:6px">ברוך הבא</h2>
         <p style="color:var(--text-muted);margin-bottom:20px;font-size:14px">התחבר לחשבון שלך</p>
         <div class="form-grid">
-          <div class="form-field"><label>אימייל</label><input type="email" name="email" required></div>
-          <div class="form-field"><label>סיסמה</label><input type="password" name="password" required></div>
+          <div class="form-field"><label>אימייל</label><input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email"></div>
+          <div class="form-field"><label>סיסמה</label><input type="password" name="password" required maxlength="100" autocomplete="current-password"></div>
           <a href="forgot-password.html" style="font-size:13px;color:var(--primary-dark);text-decoration:underline;margin-top:-6px" onclick="var m=this.closest('form').elements.email.value.trim();if(m.indexOf('@')>0)this.href='forgot-password.html?email='+encodeURIComponent(m)">שכחתי סיסמה</a>
+          <div class="form-feedback" data-feedback role="alert" hidden></div>
           <button type="submit" class="btn btn-primary btn-block">התחבר</button>
         </div>
       </form>
 
-      <form class="auth-form" data-tab="register" onsubmit="handleRegister(event)">
+      <form class="auth-form" data-tab="register" onsubmit="handleRegister(event)" novalidate>
         <h2 style="font-size:22px;margin-bottom:6px">פתיחת חשבון</h2>
         <p style="color:var(--text-muted);margin-bottom:16px;font-size:14px">צור חשבון כדי לשמור מועדפים ולקנות מהר יותר</p>
         <div class="form-grid">
-          <div class="form-field"><label>שם מלא</label><input type="text" name="name" required></div>
-          <div class="form-field"><label>אימייל</label><input type="email" name="email" required></div>
-          <div class="form-field"><label>סיסמה</label><input type="password" name="password" required minlength="4"></div>
+          <div class="form-field"><label>שם מלא</label><input type="text" name="name" required maxlength="100" autocomplete="name"></div>
+          <div class="form-field"><label>אימייל</label><input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email"></div>
+          <div class="form-field"><label>סיסמה (לפחות 6 תווים)</label><input type="password" name="password" required minlength="6" maxlength="72" autocomplete="new-password"></div>
           <div style="margin-top:10px;padding:12px 14px;background:var(--bg-alt);border-radius:10px;font-size:13px;color:var(--text-muted);border:1px solid var(--border)">
             <strong style="display:block;color:var(--text);margin-bottom:4px"><i class="fas fa-credit-card"></i> פרטי תשלום (אופציונלי)</strong>
             ⚠️ דמו בלבד - אל תזין פרטי כרטיס אמיתיים.
@@ -1476,6 +1627,7 @@ function ensureAuthModal() {
             <div class="form-field"><label>תוקף</label><input type="text" name="expiry" placeholder="MM/YY" maxlength="5"></div>
             <div class="form-field"><label>CVV</label><input type="text" name="cvv" inputmode="numeric" placeholder="123" maxlength="4"></div>
           </div>
+          <div class="form-feedback" data-feedback role="alert" hidden></div>
           <button type="submit" class="btn btn-primary btn-block">פתח חשבון</button>
         </div>
       </form>
@@ -1492,45 +1644,98 @@ function loginWithCommunity() {
   window.location.href = `https://community.gofreeil.com/sso?callback=${encodeURIComponent(callback)}`;
 }
 
+// כשל כניסה/הרשמה: הודעה ליד הכפתור עם הסיבה האמיתית ופעולה אחת-שתיים. מה שהוקלד נשאר בטופס.
+// (פעם כל כשל - גם נפילת שרת וסיסמה קצרה מדי - הפך ל"אימייל או סיסמה שגויים" / "כבר קיים חשבון".)
+function showAuthFailure(form, kind, res, json) {
+  const fb = form.querySelector('[data-feedback]');
+  const email = form.elements.email?.value.trim() || '';
+  const code = json?.error;
+  const forgot = { label: 'שכחתי סיסמה', href: 'forgot-password.html' + (email.includes('@') ? '?email=' + encodeURIComponent(email) : '') };
+  const toTab = (tab, label) => ({ label, onClick: () => {
+    const target = document.querySelector(`#authModal .auth-form[data-tab="${tab}"]`);
+    if (target?.elements.email && email) target.elements.email.value = email;
+    switchAuthTab(tab);
+    target?.elements.password?.focus();
+  } });
+  let text = failureMessage(res, json, 'תקלה זמנית בשרת - זו לא בעיה בסיסמה. נסו שוב בעוד רגע.');
+  let actions = [];
+  if (res) {
+    if (kind === 'login' && code === 'bad_credentials') {
+      text = 'האימייל והסיסמה לא תואמים. בדקו את ההקלדה. אם נרשמתם דרך Google או "יוצאים לחירות" - אין לכם סיסמה כאן, והכניסה היא בכפתור "התחבר דרך יוצאים לחירות" שלמעלה.';
+      actions = [forgot, toTab('register', 'עוד לא נרשמתי')];
+    } else if (kind === 'login' && code === 'blocked') {
+      text = 'החשבון הזה חסום. אפשר לפנות אלינו דרך עמוד "צור קשר".';
+      actions = [{ label: 'צור קשר', href: 'contact.html' }];
+    } else if (kind === 'login' && code === 'unconfirmed') {
+      text = 'החשבון עוד לא אושר במייל. חפשו את מייל האישור (גם בתיקיית הספאם) ואשרו אותו, ואז התחברו.';
+    } else if (code === 'email_taken') {
+      text = 'האימייל הזה כבר רשום אצלנו, ולכן אין צורך להירשם שוב - התחברו עם הסיסמה שלו.';
+      actions = [toTab('login', 'להתחברות עם האימייל הזה'), forgot];
+    } else if (code === 'weak_password') {
+      text = 'הסיסמה קצרה מדי - צריך לפחות 6 תווים.';
+    } else if (code === 'long_password') {
+      text = 'הסיסמה ארוכה מדי - עד 72 בתים (אותיות בעברית תופסות יותר מאות באנגלית). בחרו סיסמה קצרה יותר.';
+    } else if (code === 'bad_email') {
+      text = 'כתובת האימייל לא נראית תקינה. בדקו שהקלדתם אותה נכון.';
+    } else if (code === 'bad_name') {
+      text = 'השם קצר מדי - הקלידו שם מלא.';
+    } else if (code === 'no_session') {
+      text = 'החשבון נפתח, אבל לא הצלחנו להכניס אתכם אוטומטית. התחברו עם האימייל והסיסמה שבחרתם.';
+      actions = [toTab('login', 'להתחברות')];
+    } else if (code === 'rejected') {
+      text = 'ההרשמה לא התקבלה. בדקו את הפרטים ונסו שוב.';
+    }
+  }
+  showFormFeedback(form, fb, text, { actions });
+  if (code === 'weak_password' || code === 'long_password') form.elements.password?.focus({ preventScroll: true });
+}
 async function handleLogin(e) {
   e.preventDefault();
-  const data = Object.fromEntries(new FormData(e.target));
-  try {
-    const res = await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: data.email, password: data.password })
-    });
-    if (!res.ok) { toast('אימייל או סיסמה שגויים', 'fa-circle-exclamation'); return; }
-    const { user } = await res.json();
+  const form = e.target;
+  if (!validateFormFriendly(form, form.querySelector('[data-feedback]'))) return;
+  const data = Object.fromEntries(new FormData(form));
+  await withBusyButton(form.querySelector('[type=submit]'), '<i class="fas fa-spinner fa-spin"></i> מתחבר...', async () => {
+    let res = null, json = {};
+    try {
+      res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: data.email, password: data.password })
+      });
+      json = await readJson(res);
+    } catch { res = null; }
+    if (!res || !res.ok) return showAuthFailure(form, 'login', res, json);
+    const { user } = json;
     currentUser = { name: displayName(user), email: user.email, avatar: user.avatar || null, superAdmin: !!user.superAdmin };
     localStorage.setItem(STORAGE.USER, JSON.stringify(currentUser));
     updateAccountBtn();
     closeAuth();
     if (!announceAuthRequest(false)) toast(`שלום ${currentUser.name}!`, 'fa-hand-wave');
-  } catch {
-    toast('שגיאת התחברות, נסה שוב', 'fa-circle-exclamation');
-  }
+  });
 }
 async function handleRegister(e) {
   e.preventDefault();
-  const data = Object.fromEntries(new FormData(e.target));
-  try {
-    const res = await fetch('/api/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: data.name, email: data.email, password: data.password })
-    });
-    if (!res.ok) { toast('כבר קיים חשבון עם המייל הזה', 'fa-circle-exclamation'); return; }
-    const { user } = await res.json();
+  const form = e.target;
+  if (!validateFormFriendly(form, form.querySelector('[data-feedback]'))) return;
+  const data = Object.fromEntries(new FormData(form));
+  await withBusyButton(form.querySelector('[type=submit]'), '<i class="fas fa-spinner fa-spin"></i> פותח חשבון...', async () => {
+    let res = null, json = {};
+    try {
+      res = await fetch('/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: data.name, email: data.email, password: data.password })
+      });
+      json = await readJson(res);
+    } catch { res = null; }
+    if (!res || !res.ok) return showAuthFailure(form, 'register', res, json);
+    const { user } = json;
     currentUser = { name: displayName(user), email: user.email, avatar: user.avatar || null };
     localStorage.setItem(STORAGE.USER, JSON.stringify(currentUser));
     updateAccountBtn();
     closeAuth();
     if (!announceAuthRequest(true)) toast(`ברוך הבא ${currentUser.name}!`, 'fa-circle-check');
-  } catch {
-    toast('שגיאת הרשמה, נסה שוב', 'fa-circle-exclamation');
-  }
+  });
 }
 // חיבור-מחדש שקט דרך גשר ה-SSO של הקהילה (הסשן שם חי שנה ומתחדש בכל ביקור):
 // הגשר שותל עוגייה משותפת עם טוקן חי וחוזר בדיוק לדף הנוכחי. לכל היותר פעם

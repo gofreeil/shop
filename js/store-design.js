@@ -164,13 +164,14 @@ async function saveDesignToAccount(store, design) {
   try {
     const body = { ...pickStoreFields(store), contract_accepted: true, contract_version: store.contract_version, store_design: JSON.stringify(design) };
     const r = await fetch('/api/store', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) return { saved: false, reason: 'server' };
+    // message: הסיבה האמיתית בעברית (למשל "העיצוב כבד מדי - הקטינו את התמונות") ולא "נכשל" סתם
+    if (!r.ok) return { saved: false, reason: 'server', message: failureMessage(r, await readJson(r), '') };
     // שרת שמתעלם משדה שאינו מוכר יחזיר 200 בלי העיצוב - זה לא 'נשמר'
     const row = (await r.json().catch(() => ({}))).store;
     if (!row || !row.store_design) return { saved: false, reason: 'no-field' };
     return { saved: true };
   } catch {
-    return { saved: false, reason: 'network' };
+    return { saved: false, reason: 'network', message: failureMessage(null) };
   }
 }
 

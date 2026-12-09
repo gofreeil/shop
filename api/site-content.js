@@ -1,4 +1,4 @@
-const { STRAPI_URL, parseBody, authHeaders, strapiFetch: strapi } = require('./_shared');
+const { STRAPI_URL, parseBody, authHeaders, strapiFetch: strapi, strapiWrite, hebrewOr, summarize, jwtUserId } = require('./_shared');
 
 // דריסות תוכן של האתר - טקסטים ותמונות שסופר-אדמין ערך מתוך הדפים עצמם
 // (js/site-editor.js). פרוקסי ל-shop-site-overrides ב-Strapi המשותף
@@ -48,8 +48,9 @@ module.exports = async (req, res) => {
 			const key = String(b.key || '').trim().slice(0, 255);
 			if (!key) return res.status(400).json({ error: 'missing key' });
 			const body = { key, page: String(b.page || '').slice(0, 40), kind: b.kind === 'image' ? 'image' : 'text', data: b.data && typeof b.data === 'object' ? b.data : {} };
-			const r = await strapi(ENDPOINT + '/upsert', { method: 'POST', headers: authHeaders(req), body: JSON.stringify(body) });
-			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status >= 500 ? 502 : r.status).json({ error: r.json?.error?.message || 'השמירה נכשלה' });
+			// upsert - בטוח לנסות שוב על 5xx. כשל נרשם עם סיכום מה נשלח (תמונות כבדות הן הסיבה הנפוצה)
+			const r = await strapiWrite(ENDPOINT + '/upsert', { method: 'POST', headers: authHeaders(req), body: JSON.stringify(body) }, { where: 'site-content POST', summary: summarize({ key: body.key, page: body.page, kind: body.kind, data: body.data, src: body.data?.src }), user: jwtUserId(req) });
+			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status >= 500 ? 502 : r.status).json({ error: hebrewOr(r.json?.error?.message, 'השמירה נכשלה') });
 			return res.status(200).json({ item: r.json?.data ? publicRow(r.json.data) : null });
 		}
 
@@ -58,13 +59,14 @@ module.exports = async (req, res) => {
 			if (!key) return res.status(400).json({ error: 'missing key' });
 			const row = await findByKey(key, authHeaders(req));
 			if (!row) return res.status(200).json({ ok: true });
-			const r = await strapi(`${ENDPOINT}/${encodeURIComponent(row.documentId)}`, { method: 'DELETE', headers: authHeaders(req) });
-			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: r.json?.error?.message || 'המחיקה נכשלה' });
+			const r = await strapiWrite(`${ENDPOINT}/${encodeURIComponent(row.documentId)}`, { method: 'DELETE', headers: authHeaders(req) }, { where: 'site-content DELETE', summary: { key: key.length }, user: jwtUserId(req) });
+			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: hebrewOr(r.json?.error?.message, 'המחיקה נכשלה') });
 			return res.status(200).json({ ok: true });
 		}
 
 		return res.status(405).json({ error: 'method' });
-	} catch {
+	} catch (e) {
+		console.error('[site-content] unexpected:', req.method, String(e?.stack || e).slice(0, 600));
 		return res.status(500).json({ error: 'server' });
 	}
 };

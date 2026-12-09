@@ -106,4 +106,117 @@ async function strapiFetch(url, init) {
 	return { ok: r.ok, status: r.status, json };
 }
 
-module.exports = { STRAPI_URL, readCookie, setSharedCookie, clearSharedCookie, parseBody, authHeaders, isShopAdmin, isSuperAdminUser, isMachineUsername, friendlyName, avatarUrl, strapiFetch };
+// ---- טפסים סלחניים: התאמה לעמודות המאגר, ניסיון חוזר ויומן כשל ----
+// ב-Strapi עמודת string היא 255 תווים (text - בלי הגבלה). ערך ארוך יותר לא נדחה
+// בהודעה מסודרת: מסד הנתונים נכשל, Strapi מחזיר 500 גנרי, והרשומה כולה לא נשמרת
+// בגלל שדה אחד. ה-controllers ב-Strapi חותכים חלק מהשדות ל-300 (store_website, link,
+// neighborhoods) - מעל העמודה - ולכן החיתוך האמיתי נעשה כאן, לפני השליחה.
+const STRING_MAX = 255;
+
+// מחלץ כתובת URL מטקסט מודבק (הודעה שלמה, "הנה הקישור: https://..."), משלים
+// https:// לדומיין חשוף, ואם עדיין ארוכה מדי - בלי פרמטרי השאילתה. ריק = אין מה לשמור.
+function fitUrl(raw, max = STRING_MAX) {
+	const v = String(raw ?? '').trim();
+	if (!v) return '';
+	let url = v.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '';
+	if (!url) {
+		const bare = v.match(/(?:^|\s)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/[^\s"'<>]*)?)(?=\s|$)/i)?.[1];
+		if (bare) url = 'https://' + bare;
+	}
+	url = url.replace(/[)\].,;:!?]+$/, '');
+	if (url.length > max) url = url.split(/[?#]/)[0];
+	return url && url.length <= max ? url : '';
+}
+
+// מתאים את `data` במקום: קישורים (חילוץ URL) וטקסט (חיתוך ל-255).
+// מחזיר רשימת שדות שהותאמו או הושמטו, כדי שהמגיש (והיומן) ידעו.
+function fitLengths(data, { urls = [], texts = [] } = {}) {
+	const changed = [];
+	for (const k of urls) {
+		if (typeof data[k] !== 'string' || !data[k].trim()) continue;
+		const before = data[k];
+		const after = fitUrl(before);
+		data[k] = after;
+		if (after !== before.trim()) changed.push(after ? `${k} (הותאם)` : `${k} (לא נשמר)`);
+	}
+	for (const k of texts) {
+		if (typeof data[k] !== 'string' || data[k].length <= STRING_MAX) continue;
+		data[k] = data[k].slice(0, STRING_MAX);
+		changed.push(`${k} (נחתך)`);
+	}
+	return changed;
+}
+
+// הודעה שאפשר להציג למשתמש: רק מה שכבר כתוב בעברית. הודעות Strapi באנגלית
+// ("Internal Server Error") לא אומרות כלום למוכר - מוחלפות בהסבר ובמה לעשות.
+function hebrewOr(msg, fallback) {
+	return /[\u0590-\u05FF]/.test(String(msg || '')) ? String(msg) : fallback;
+}
+
+// מזהה המשתמש מתוך ה-JWT (בלי אימות חתימה) - לצורך יומן בלבד, בלי אימייל.
+function jwtUserId(req) {
+	try {
+		const jwt = readCookie(req.headers.cookie, 'gofreeil-auth');
+		if (!jwt) return null;
+		const payload = JSON.parse(Buffer.from(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString());
+		return payload.id ?? null;
+	} catch {
+		return null;
+	}
+}
+
+// סיכום מה נשלח, בלי תוכן אישי: אורכי השדות, מספר ואורך התמונות, מפתחות של אובייקטים.
+function summarize(data) {
+	const out = {};
+	for (const [k, v] of Object.entries(data || {})) {
+		if (v == null) out[k] = null;
+		else if (typeof v === 'string') out[k] = v.length;
+		else if (Array.isArray(v)) out[k] = v.map(x => (typeof x === 'string' ? x.length : x && typeof x === 'object' ? `{${Object.keys(x).length}}` : typeof x));
+		else if (typeof v === 'object') out[k] = `{${Object.keys(v).join(',')}}`;
+		else out[k] = typeof v;
+	}
+	return out;
+}
+
+// מה Strapi ענה, בקצרה: שם שגיאה, הודעה והשדות שנפסלו (בלי הערכים).
+function strapiErrorBrief(r) {
+	const e = r?.json?.error;
+	if (!e) return { status: r?.status };
+	return {
+		status: r.status,
+		name: e.name,
+		message: String(e.message || '').slice(0, 200),
+		fields: Array.isArray(e.details?.errors) ? e.details.errors.slice(0, 5).map(x => `${(x.path || []).join('.')}: ${String(x.message || '').slice(0, 100)}`) : undefined
+	};
+}
+
+// כתיבה ל-Strapi: ניסיון חוזר אחד אחרי 1.5 שניות על 500/502/503 (תקלה רגעית), 4xx לא
+// מנסים שוב. כל כשל נרשם ביומן עם סיכום מה נשלח - אחרת "500 גנרי" בלי דרך לדעת למה.
+// timeout / רשת לא מנסים שוב (ייתכן שהכתיבה הצליחה וההזמנה/המוצר היו נוצרים פעמיים) ומוחזרים
+// כ-504. מחזיר {ok, status, json, networkError?}.
+async function strapiWrite(url, init, { where = 'write', summary = null, user = null, retry = true } = {}) {
+	const once = async () => {
+		try {
+			return await strapiFetch(url, init);
+		} catch (e) {
+			return { ok: false, status: 504, json: null, networkError: String(e?.name || e?.message || e).slice(0, 80) };
+		}
+	};
+	let r = await once();
+	if (!r.ok && retry && [500, 502, 503].includes(r.status)) {
+		console.warn(`[${where}] strapi ${r.status}, retrying once:`, JSON.stringify(strapiErrorBrief(r)));
+		await new Promise(res => setTimeout(res, 1500));
+		r = await once();
+	}
+	if (!r.ok) {
+		console.error(`[${where}] write failed:`, JSON.stringify({
+			method: init?.method || 'GET',
+			error: r.networkError ? { status: r.status, network: r.networkError } : strapiErrorBrief(r),
+			sent: summary,
+			user
+		}).slice(0, 1800));
+	}
+	return r;
+}
+
+module.exports = { STRAPI_URL, STRING_MAX, readCookie, setSharedCookie, clearSharedCookie, parseBody, authHeaders, isShopAdmin, isSuperAdminUser, isMachineUsername, friendlyName, avatarUrl, strapiFetch, fitUrl, fitLengths, hebrewOr, jwtUserId, summarize, strapiErrorBrief, strapiWrite };

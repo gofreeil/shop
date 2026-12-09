@@ -1,4 +1,4 @@
-const { STRAPI_URL, readCookie, authHeaders, parseBody, strapiFetch: strapi } = require('./_shared');
+const { STRAPI_URL, readCookie, authHeaders, parseBody, strapiFetch: strapi, strapiWrite, summarize, jwtUserId } = require('./_shared');
 
 // אמנת המוסר העולמית (UECC) - תנאי סף לפתיחת חנות בקניון.
 // החתימות מנוהלות בחכמי העדה (content type ch-charter-signature ב-Strapi
@@ -49,7 +49,9 @@ async function sign(req, res, jwt) {
 		signedDate: new Date().toISOString().slice(0, 10),
 		acceptedTerms: true,
 	};
-	const r = await strapi(COLLECTION, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) });
+	// בלי ניסיון חוזר: ייתכן שהחתימה נשמרה והתשובה אבדה, וחתימה כפולה ברשומות חכמי העדה לא רצויה.
+	// כן נרשם ביומן למה נכשל - פעם זה נבלע בלי עקבות.
+	const r = await strapiWrite(COLLECTION, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) }, { where: 'charter sign', summary: summarize(data), user: jwtUserId(req), retry: false });
 	if (!r.ok) return res.status(502).json({ error: 'החתימה לא נשמרה - תקלה זמנית. נסו שוב בעוד רגע.' });
 	return res.status(200).json({ signed: true, created: true, signUrl: SIGN_URL, indexUrl: INDEX_URL, signature: { name, signedDate: data.signedDate } });
 }
@@ -73,7 +75,8 @@ module.exports = async (req, res) => {
 			indexUrl: INDEX_URL,
 			signature: signed ? { name: sig.name || '', signedDate: sig.signedDate || null } : null
 		});
-	} catch {
+	} catch (e) {
+		console.error('[charter] unexpected:', req.method, String(e?.stack || e).slice(0, 600));
 		if (req.method === 'POST') return res.status(500).json({ error: 'החתימה לא נשמרה - תקלה זמנית. נסו שוב בעוד רגע.' });
 		return res.status(200).json({ signed: false, error: true, signUrl: SIGN_URL, indexUrl: INDEX_URL, signature: null });
 	}

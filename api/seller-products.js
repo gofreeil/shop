@@ -1,4 +1,4 @@
-const { STRAPI_URL, readCookie, parseBody, authHeaders, isShopAdmin, strapiFetch: strapi } = require('./_shared');
+const { STRAPI_URL, readCookie, parseBody, authHeaders, isShopAdmin, strapiFetch: strapi, strapiWrite, fitLengths, fitUrl, hebrewOr, summarize, jwtUserId } = require('./_shared');
 
 // מוצרים שהקהל מגיש למכירה בחנות - פרוקסי ל-content type המשותף
 // shop-seller-products ב-Strapi (community-backend/src/api/shop-seller-product).
@@ -139,16 +139,21 @@ module.exports = async (req, res) => {
 		if (req.method === 'POST') {
 			const body = parseBody(req);
 			const data = { ...body, contract_ip: clientIp(req) };
-			const r = await strapi(ENDPOINT, {
+			// link ו-store_website: ה-controller חותך ל-300 אבל העמודה 255, וקישור שאינו URL נדחה ב-400.
+			// קישור אופציונלי אחד לא מפיל הגשה שלמה (תמונות, מחיר, תיאור): מחלצים/מקצרים, ואם אי אפשר משמיטים.
+			const adjusted = fitLengths(data, { urls: ['link', 'store_website'], texts: ['neighborhoods'] });
+			if (adjusted.length) console.warn('[seller-products POST] fields adjusted:', adjusted.join(', '));
+			const r = await strapiWrite(ENDPOINT, {
 				method: 'POST',
 				headers: authHeaders(req),
 				body: JSON.stringify({ data })
-			});
+			}, { where: 'seller-products POST', summary: summarize(data), user: jwtUserId(req) });
 			if (!r.ok) {
-				const msg = r.json?.error?.message || 'ההגשה נכשלה';
+				// הודעות Strapi באנגלית ("Internal Server Error") לא מוצגות למוכר
+				const msg = hebrewOr(r.json?.error?.message, r.status >= 500 ? 'שמירת המוצר נכשלה בשרת. נסו שוב בעוד רגע.' : 'ההגשה נכשלה');
 				return res.status(r.status >= 500 ? 502 : r.status).json({ error: msg });
 			}
-			return res.status(200).json({ item: r.json?.data ?? null });
+			return res.status(200).json({ item: r.json?.data ?? null, adjusted });
 		}
 
 		if (req.method === 'PUT') {
@@ -162,13 +167,16 @@ module.exports = async (req, res) => {
 				for (const k of ['name', 'category', 'quantity', 'price', 'old_price', 'shipping_price', 'delivery_days', 'delivery_by_carrier', 'short_description', 'description', 'link', 'visibility', 'neighborhoods', 'images']) {
 					if (body[k] !== undefined) data[k] = body[k];
 				}
-				const r = await strapi(`${ENDPOINT}/mine/${encodeURIComponent(documentId)}`, {
+				// link / neighborhoods: ה-controller מתיר 300 על עמודה של 255 (ראו POST)
+				const adjusted = fitLengths(data, { urls: ['link'], texts: ['neighborhoods'] });
+				if (adjusted.length) console.warn('[seller-products PUT mine] fields adjusted:', adjusted.join(', '));
+				const r = await strapiWrite(`${ENDPOINT}/mine/${encodeURIComponent(documentId)}`, {
 					method: 'PUT',
 					headers: authHeaders(req),
 					body: JSON.stringify({ data })
-				});
-				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: r.json?.error?.message || 'failed' });
-				return res.status(200).json({ item: r.json?.data ?? null });
+				}, { where: 'seller-products PUT mine', summary: summarize(data), user: jwtUserId(req) });
+				if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : r.status === 400 ? 400 : 502).json({ error: hebrewOr(r.json?.error?.message, 'failed') });
+				return res.status(200).json({ item: r.json?.data ?? null, adjusted });
 			}
 
 			const data = {};
@@ -176,11 +184,17 @@ module.exports = async (req, res) => {
 			if (typeof body.rejection_reason === 'string') data.rejection_reason = body.rejection_reason.slice(0, 1000);
 			if (typeof body.admin_note === 'string') data.admin_note = body.admin_note.slice(0, 1000);
 			// עריכת המוצר עצמו מגלגל השיניים שבחלון המוצר (סופר-אדמין) - Strapi אוכף שהמבקש מנהל
-			const TEXT = { name: 120, category: 40, emoji: 8, short_description: 80, description: 2000, link: 300 };
+			const TEXT = { name: 120, category: 40, emoji: 8, short_description: 80, description: 2000 };
 			for (const [k, max] of Object.entries(TEXT)) {
 				if (typeof body[k] === 'string') data[k] = body[k].trim().slice(0, max);
 			}
-			if (data.link && !SAFE_LINK.test(data.link)) return res.status(400).json({ error: 'הקישור צריך להתחיל ב-http(s)://' });
+			// קישור: מחלצים URL מטקסט מודבק (העמודה 255). קישור שאינו כתובת לא חוסם את שאר העריכה -
+			// הוא לא נשמר, והלקוח מקבל ב-adjusted הודעה על כך
+			const adjusted = [];
+			if (typeof body.link === 'string') {
+				data.link = fitUrl(body.link);
+				if (data.link !== body.link.trim()) adjusted.push(data.link ? 'link (הותאם)' : 'link (לא נשמר)');
+			}
 			if (data.name === '') return res.status(400).json({ error: 'שם המוצר חובה' });
 			const num = v => (v === '' || v == null ? null : Number(v));
 			if (body.price !== undefined) {
@@ -208,13 +222,14 @@ module.exports = async (req, res) => {
 				data.images = list;
 				data.image = list[0];
 			}
-			const r = await strapi(`${ENDPOINT}/${encodeURIComponent(documentId)}`, {
+			if (adjusted.length) console.warn('[seller-products PUT] fields adjusted:', adjusted.join(', '));
+			const r = await strapiWrite(`${ENDPOINT}/${encodeURIComponent(documentId)}`, {
 				method: 'PUT',
 				headers: authHeaders(req),
 				body: JSON.stringify({ data })
-			});
-			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: r.json?.error?.message || 'failed' });
-			return res.status(200).json({ item: r.json?.data ?? null });
+			}, { where: 'seller-products PUT', summary: summarize(data), user: jwtUserId(req) });
+			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: hebrewOr(r.json?.error?.message, 'failed') });
+			return res.status(200).json({ item: r.json?.data ?? null, adjusted });
 		}
 
 		if (req.method === 'DELETE') {
@@ -222,13 +237,14 @@ module.exports = async (req, res) => {
 			const documentId = String(body.documentId || req.query?.id || '').trim();
 			if (!documentId) return res.status(400).json({ error: 'missing id' });
 			const path = req.query?.mine ? '/mine/' : '/';
-			const r = await strapi(`${ENDPOINT}${path}${encodeURIComponent(documentId)}`, { method: 'DELETE', headers: authHeaders(req) });
+			const r = await strapiWrite(`${ENDPOINT}${path}${encodeURIComponent(documentId)}`, { method: 'DELETE', headers: authHeaders(req) }, { where: 'seller-products DELETE', summary: { documentId: documentId.length }, user: jwtUserId(req) });
 			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: 'failed' });
 			return res.status(200).json({ ok: true });
 		}
 
 		return res.status(405).json({ error: 'method' });
-	} catch {
+	} catch (e) {
+		console.error('[seller-products] unexpected:', req.method, String(e?.stack || e).slice(0, 600));
 		return res.status(500).json({ error: 'server' });
 	}
 };

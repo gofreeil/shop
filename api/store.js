@@ -1,4 +1,4 @@
-const { STRAPI_URL, readCookie, parseBody, authHeaders, isShopAdmin, strapiFetch: strapi } = require('./_shared');
+const { STRAPI_URL, readCookie, parseBody, authHeaders, isShopAdmin, strapiFetch: strapi, strapiWrite, fitLengths, summarize, jwtUserId } = require('./_shared');
 
 // החנות של המוכר המחובר בקניון השיתופי - פרוקסי ל-content type shop-stores
 // ב-Strapi (community-backend/src/api/shop-store). רשומה אחת למשתמש, נשמרת בשלב
@@ -92,15 +92,19 @@ module.exports = async (req, res) => {
 			if (!jwt) return res.status(401).json({ error: 'נדרשת התחברות כדי לשמור את החנות בחשבון' });
 			const body = parseBody(req);
 			const data = { ...body, contract_ip: clientIp(req) };
-			const r = await strapi(ENDPOINT + '/upsert', {
+			// store_website: ה-controller חותך ל-300 אבל העמודה 255, וקישור שאינו URL נדחה ב-400 -
+			// קישור אופציונלי אחד לא מפיל את שמירת החנות כולה: מחלצים/מקצרים, ואם אי אפשר משמיטים
+			const adjusted = fitLengths(data, { urls: ['store_website'] });
+			if (adjusted.length) console.warn('[store POST] fields adjusted:', adjusted.join(', '));
+			const r = await strapiWrite(ENDPOINT + '/upsert', {
 				method: 'POST',
 				headers: authHeaders(req),
 				body: JSON.stringify({ data })
-			});
+			}, { where: 'store POST', summary: summarize(data), user: jwtUserId(req) });
 			if (!r.ok) {
 				return res.status(r.status >= 500 ? 502 : r.status).json({ error: storeError(r.status, r.json?.error?.message) });
 			}
-			return res.status(200).json({ store: r.json?.data ?? null, created: !!r.json?.created });
+			return res.status(200).json({ store: r.json?.data ?? null, created: !!r.json?.created, adjusted });
 		}
 
 		if (req.method === 'PUT') {
@@ -114,17 +118,18 @@ module.exports = async (req, res) => {
 			if (['pending', 'approved', 'rejected'].includes(body.status)) data.status = body.status;
 			if (typeof body.rejection_reason === 'string') data.rejection_reason = body.rejection_reason;
 			if (!Object.keys(data).length) return res.status(400).json({ error: 'אין מה לעדכן' });
-			const r = await strapi(`${ENDPOINT}/${encodeURIComponent(documentId)}`, {
+			const r = await strapiWrite(`${ENDPOINT}/${encodeURIComponent(documentId)}`, {
 				method: 'PUT',
 				headers: authHeaders(req),
 				body: JSON.stringify({ data })
-			});
+			}, { where: 'store PUT', summary: summarize(data), user: jwtUserId(req) });
 			if (!r.ok) return res.status(r.status === 401 || r.status === 403 ? 403 : 502).json({ error: storeError(r.status, r.json?.error?.message) });
 			return res.status(200).json({ store: r.json?.data ?? null });
 		}
 
 		return res.status(405).json({ error: 'method' });
-	} catch {
+	} catch (e) {
+		console.error('[store] unexpected:', req.method, String(e?.stack || e).slice(0, 600));
 		return res.status(500).json({ error: 'server' });
 	}
 };

@@ -929,12 +929,12 @@ async function sellerLogin(e) {
   const password = document.getElementById('sellerLoginPass').value;
   try {
     const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
-    if (!r.ok) { toast('אימייל או סיסמה שגויים', 'fa-circle-exclamation'); return; }
+    if (!r.ok) { toast(r.status === 401 ? 'אימייל או סיסמה שגויים' : failureMessage(r, await readJson(r), 'הכניסה נכשלה - נסו שוב בעוד רגע'), 'fa-circle-exclamation'); return; }
     toast('מחובר - טוען הגשות והזמנות');
     loadSellerSubmissions();
     loadOrders();
   } catch {
-    toast('שגיאת התחברות', 'fa-circle-exclamation');
+    toast(failureMessage(null), 'fa-circle-exclamation');
   }
 }
 
