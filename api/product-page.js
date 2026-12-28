@@ -52,7 +52,34 @@ async function loadProduct(id) {
 	return { name: p.name, desc: p.desc || (cat ? cat.name : ''), price: p.price, store: '', image: '', imageW: 0, imageH: 0 };
 }
 
+// מפת האתר (/sitemap.xml): הדפים הקבועים + כל מוצר וחנות שמוצגים. כאן ולא בקובץ נפרד כי ב-Vercel יש מגבלה של 12 פונקציות
+const PAGES = ['/', '/products', '/categories', '/stores', '/sell', '/about', '/contact'];
+async function sitemap(res) {
+	const get = async (p) => {
+		const r = await strapi(STRAPI_URL + p, { headers: { 'Content-Type': 'application/json' } });
+		if (!r.ok) throw new Error(`${p} ${r.status}`);
+		return r.json?.data ?? [];
+	};
+	const lists = await Promise.allSettled([
+		get('/api/shop-seller-products?filters[status][$eq]=approved&sort=decided_at:desc&pagination[pageSize]=200'),
+		get('/api/shop-stores/public')
+	]);
+	for (const l of lists) if (l.status === 'rejected') console.error('[sitemap]', String(l.reason));
+	const [products, stores] = lists.map((l) => l.value ?? []);
+	const slug = (name) => String(name || '').trim().toLowerCase().replace(/["'`]/g, '').replace(/[\s/]+/g, '-'); // כמו storeSlug ב-api/store.js
+	const paths = [
+		...PAGES,
+		...products.filter((p) => (p.visibility || 'visible') === 'visible').map((p) => `/product?id=${ID_BASE + Number(p.id)}`),
+		...stores.filter((s) => s.store_name).map((s) => `/store?s=${encodeURIComponent(slug(s.store_name))}`)
+	];
+	res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+	// תקלה במאגר: לא שומרים רשימה חלקית בקאש
+	res.setHeader('Cache-Control', lists.some((l) => l.status === 'rejected') ? 'no-store' : 'public, s-maxage=3600, stale-while-revalidate=86400');
+	return res.status(200).end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${paths.map((p) => `  <url><loc>${esc(SITE + p)}</loc></url>`).join('\n')}\n</urlset>\n`);
+}
+
 module.exports = async (req, res) => {
+	if (req.query?.sitemap) return sitemap(res);
 	const id = Number(String(req.query?.id || '').trim());
 	if (!Number.isInteger(id) || id <= 0) return res.redirect(302, '/products');
 	let p = null;

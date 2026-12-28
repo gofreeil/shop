@@ -109,7 +109,8 @@ function renderStorePage() {
     }
     return;
   }
-  document.title = `${s.name} | קניון החירות`;
+  document.title = `${htmlDecode(s.name)} | קניון החירות`;
+  seoHead(`/store?s=${encodeURIComponent(slug)}`, htmlDecode(s.description || ''));
   // זו החנות שלי? מציגים פס קצר עם קישור לסטודיו העיצוב
   const mine = getSavedStore();
   const mineSlug = mine ? (mine.slug || storeSlug(mine.store_name)) : '';

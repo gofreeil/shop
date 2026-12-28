@@ -484,6 +484,16 @@ function initProductPage() {
       </div>`;
   });
 }
+// תגיות לגוגל בדף שנבנה בדפדפן (מוצר, חנות)
+function seoHead(path, description, schema) {
+  const put = (sel, tag, attrs) => {
+    const el = document.head.querySelector(sel) || document.head.appendChild(document.createElement(tag));
+    for (const k in attrs) el[k] = attrs[k];
+  };
+  put('link[rel=canonical]', 'link', { rel: 'canonical', href: 'https://shop.gofreeil.com' + path });
+  if (description) put('meta[name=description]', 'meta', { name: 'description', content: description });
+  if (schema) put('script[type="application/ld+json"]', 'script', { type: 'application/ld+json', textContent: JSON.stringify(schema) });
+}
 function renderProduct(productId) {
   const p = products.find(x => x.id === productId);
   const content = document.getElementById('productView');
@@ -493,6 +503,13 @@ function renderProduct(productId) {
   qvGallery = { id: p.id, imgs, index: 0 };
   content.dataset.for = p.id;
   document.title = `${htmlDecode(p.name)} | קניון החירות`;
+  // לגוגל: כתובת קבועה, תיאור ונתוני מוצר (שם, תמונה, מחיר)
+  const descTxt = htmlDecode(p.shortDesc || p.desc || cat.name).replace(/\s+/g, ' ').trim().slice(0, 200);
+  seoHead(`/product?id=${p.id}`, descTxt, {
+    '@context': 'https://schema.org', '@type': 'Product', name: htmlDecode(p.name), description: descTxt,
+    image: imgs.map(src => new URL(src, location.origin).href),
+    offers: { '@type': 'Offer', url: `${location.origin}/product?id=${p.id}`, price: p.price, priceCurrency: 'ILS', availability: p.quantity === 0 ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock' }
+  });
   const crumb = document.getElementById('productCrumb');
   if (crumb) crumb.innerHTML = `<a href="index.html">בית</a> / <a href="products.html?category=${cat.id}">${cat.name}</a> / <span>${p.name}</span>`;
   content.innerHTML = `
