@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="/site.webmanifest">
 <title>החשבון שלי | קניון החירות</title>
 <meta name="description" content="החשבון שלי בקניון החירות - היסטוריית ההזמנות, המוצרים שאהבתי והרשמה לעדכונים ומבצעים">
 <meta name="robots" content="noindex">
@@ -123,6 +124,7 @@
 
     <div id="accountMain" hidden>
       <div id="onbBar"></div>
+      <gf-push style="margin-bottom:16px"></gf-push>
 
       <!-- אזור המוכר: החנות שנפתחה, השלב הבא במסלול והכניסות לניהול -->
       <div class="account-section" id="sellerZone" style="margin-top:0" hidden>
@@ -399,6 +401,7 @@ document.addEventListener('wishlistChanged', renderFavorites);
 document.addEventListener('productsUpdated', renderFavorites);
 </script>
 <script src="/js/tip-tap.js" defer></script>
+<script src="https://api.gofreeil.com/push-client.js" defer></script>
 <script src="/js/site-motion.js" defer></script>
 </body>
 </html>
