@@ -2015,3 +2015,8 @@ a.product-seller:hover { color: var(--primary); }
   background: var(--bg); border: 1px solid var(--border);
   color: var(--text); font-size: 13.5px; line-height: 1.8;
 }
+
+/* הרשתות מתמלאות מהסקריפט שבסוף הדף: שומרים להן מקום, אחרת כל הדף קופץ למטה */
+#heroCategoriesGrid:empty { min-height: 537px; }
+#categoriesGrid:empty { min-height: 418px; }
+.products-grid--compact:empty { min-height: 195px; }

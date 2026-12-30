@@ -93,7 +93,7 @@ module.exports = async (req, res) => {
 	const title = `${p.name} | קניון החירות`;
 	const priceTxt = `₪${p.price}`;
 	const desc = [priceTxt, p.store ? `מהחנות של ${p.store}` : '', String(p.desc || '').replace(/\s+/g, ' ').trim().slice(0, 200)].filter(Boolean).join(' · ');
-	const image = p.image || `${SITE}/images/logo.png`;
+	const image = p.image || `${SITE}/images/logo-share.png`;
 	const html = `<!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
@@ -102,7 +102,7 @@ module.exports = async (req, res) => {
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}">
 <link rel="canonical" href="${esc(target)}">
-<link rel="icon" type="image/png" href="${SITE}/images/logo.png">
+<link rel="icon" type="image/png" href="${SITE}/icons/app-192.png">
 <meta property="og:type" content="product">
 <meta property="og:site_name" content="קניון החירות">
 <meta property="og:title" content="${esc(p.name)}">
